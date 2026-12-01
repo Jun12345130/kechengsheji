@@ -1,0 +1,230 @@
+========================================
+广州中考录取模拟系统 - 项目启动说明
+（前端 Vue3 + 后端 Django + MySQL）
+========================================
+
+零、总体结构
+----------------------------------------
+kechengsheji\
+├── backend\      Django 后端（端口 8000）
+├── frontend\     Vue3 + Vite 前端（端口 5173）
+├── .gitignore
+└── 项目启动说明.txt（本文件）
+
+两个服务要分别启动、各占一个终端窗口，缺一不可。
+开发阶段前端通过 Vite 代理把 /api 请求转发给后端，浏览器只访问 5173。
+
+
+一、环境信息（当前已配置）
+----------------------------------------
+【后端】
+系统 Python    ：D:\python （版本 3.12.6）
+项目虚拟环境   ：D:\Trae_Learning\kechengsheji\backend\.venv
+Django 版本    ：5.2.19 LTS（注意：Django 6.x 要求 MySQL 8.4+，本机 8.0.45 不兼容）
+后台主题       ：django-simpleui 2026.1.13（中文界面）
+接口框架       ：djangorestframework 3.18.3
+跨域组件       ：django-cors-headers 4.9.0
+数据处理       ：pandas 3.1.2
+MySQL 驱动     ：PyMySQL 1.2.4
+数据库         ：MySQL 8.0.45，库名 gz_admission，字符集 utf8mb4
+                 主机 127.0.0.1:3306，账号 root
+                 连接参数可在 config/settings.py 用环境变量 DB_NAME / DB_USER /
+                 DB_PASSWORD / DB_HOST / DB_PORT 覆盖
+
+【前端】
+Node.js        ：v26.14.0，安装在 D:\nodejs（已加入系统 PATH）
+npm            ：11.21.3
+Vue            ：3.5.46
+构建工具       ：Vite 8.4.0
+依赖文件夹     ：frontend\node_modules（相当于前端的“虚拟环境”）
+
+【地址】
+后端后台       ：http://127.0.0.1:8000/admin/
+后端健康检查   ：http://127.0.0.1:8000/api/health/
+前端页面       ：http://localhost:5173/
+
+注意：所有 Python 命令都必须用虚拟环境里的解释器
+backend\.venv\Scripts\python.exe，不能直接用全局 python。
+
+
+二、别人拿到项目后，首次安装步骤
+----------------------------------------
+【后端】
+1) 进入 backend 目录后创建虚拟环境（只需一次）
+   python -m venv .venv
+
+2) 安装依赖（走清华镜像更快）
+   .venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+3) 初始化数据库（需先确认 MySQL 已启动，并已创建库 gz_admission）
+   .venv\Scripts\python.exe manage.py migrate
+
+   建库命令（MySQL 命令行或任意客户端执行一次）：
+   CREATE DATABASE IF NOT EXISTS gz_admission
+     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+【前端】
+前置条件：电脑已安装 Node.js（建议 20 以上），终端能执行 node -v
+1) 进入 frontend 目录
+   cd frontend
+
+2) 安装依赖（读 package.json 和 package-lock.json，生成 node_modules）
+   npm install
+
+3) 可选：设置国内镜像，加速下载（只需一次，写入用户级 .npmrc）
+   npm config set registry https://registry.npmmirror.com
+
+
+三、启动后端服务
+----------------------------------------
+方式1（推荐）：在 backend 文件夹的地址栏输入 powershell 回车，然后执行
+   .venv\Scripts\python.exe manage.py runserver
+
+方式2：在项目根目录执行
+   backend\.venv\Scripts\python.exe backend\manage.py runserver
+
+方式3：指定端口（默认 8000 被占用时）
+   .venv\Scripts\python.exe manage.py runserver 127.0.0.1:8001
+
+启动成功的标志：
+   Starting development server at http://127.0.0.1:8000/
+
+验证：浏览器打开 http://127.0.0.1:8000/api/health/
+正常返回：
+   {"status":"ok","service":"gz-admission-backend","database":"ok",
+    "database_engine":"mysql","database_name":"gz_admission","error":""}
+其中 database 为 ok 表示 MySQL 连接正常。
+
+
+四、启动前端服务
+----------------------------------------
+在 frontend 目录执行：
+   npm run dev
+
+也可在项目根目录执行：
+   cd frontend; npm run dev
+
+启动成功的标志：
+   VITE v8.4.0  ready in xxx ms
+   Local:   http://localhost:5173/
+
+本地端口占用时换端口：
+   npm run dev -- --port 5174
+
+各命令作用：
+   npm run dev      开发模式，改代码自动热更新（日常开发用这个）
+   npm run build    打包生成 dist 目录（部署用，平时不用）
+   npm run preview  本地预览打包结果（配合 build 使用）
+
+前端相关说明：
+   - 无需“激活”环境，在 frontend 目录执行命令即自动使用本目录 node_modules
+   - 依赖缺失报错时，先执行 npm install
+   - 依赖文件夹 node_modules 不提交仓库，组员靠 npm install 自行生成
+
+
+五、同时运行（完整开发环境）
+----------------------------------------
+开两个终端窗口：
+
+终端 A（后端）：
+   cd D:\Trae_Learning\kechengsheji\backend
+   .venv\Scripts\python.exe manage.py runserver
+
+终端 B（前端）：
+   cd D:\Trae_Learning\kechengsheji\frontend
+   npm run dev
+
+然后在浏览器访问 http://localhost:5173/
+前端页面里调用 /api/xxx 的请求会自动转发到 8000 端口的后端。
+
+
+六、创建超级用户（管理员账号）
+----------------------------------------
+必须先启动虚拟环境（不是启动服务），另开一个终端窗口执行：
+   .venv\Scripts\python.exe manage.py createsuperuser
+
+需要依次填写/确认的参数：
+
+  参数名                    说明                              是否必填
+  ------------------------  --------------------------------  ----------
+  Username（用户名）        登录名，如 admin，支持字母数字     必填
+  Email address（邮箱）     可留空，直接回车跳过               选填
+  Password（密码）          输入时不显示任何字符，正常现象     必填
+  Password (again)          再输入一次相同的密码确认           必填
+
+  若提示密码太短或太简单：
+  Bypass password validation and create user anyway? [y/N]
+  输入 y 回车即可强制创建。
+
+  成功提示：Superuser created successfully.
+
+  注意：账号保存在 MySQL 的 gz_admission 库中。
+        从 SQLite 切到 MySQL 后旧账号不会自动迁移，需要重新创建。
+
+  当前已创建的账号：
+  用户名：admin
+  密码：不在文档中记录，请向创建者索取。
+        需要修改密码时执行：
+        .venv\Scripts\python.exe manage.py changepassword admin
+
+
+七、停止服务
+----------------------------------------
+后端：在运行 runserver 的终端按 Ctrl + Break
+      （本机 PowerShell 下 Ctrl+C 可能不生效），或直接关闭该窗口。
+前端：在运行 npm run dev 的终端按 Ctrl + C，或直接关闭该窗口。
+
+关闭窗口即结束进程，对应端口自动释放。
+若关闭后仍报端口被占用（进程残留），执行：
+   netstat -ano | findstr :8000
+   taskkill /PID 进程号 /F
+
+
+八、重启与自动刷新
+----------------------------------------
+后端：修改 .py 代码后会自动重启（StatReloader），无需手动操作。
+      修改 settings.py、models.py 后需要执行：
+      .venv\Scripts\python.exe manage.py makemigrations
+      .venv\Scripts\python.exe manage.py migrate
+
+前端：修改 .vue / .js 代码后浏览器自动刷新，无需重启。
+      修改 vite.config.js 后需要重启 npm run dev。
+
+
+九、常见问题
+----------------------------------------
+【后端】
+1) 报错 No module named 'django'
+   原因：用成了全局 python。改用 .venv\Scripts\python.exe 启动。
+
+2) 报错 That port is already in use
+   原因：已有服务占用 8000。换端口，例如 runserver 127.0.0.1:8001。
+
+3) 报错 NotSupportedError: MySQL 8.4 or later is required
+   原因：用了 Django 6.x 配 MySQL 8.0。本项目已固定 Django 5.2.19，勿升级。
+
+4) 报错 Access denied for user 'root'@'localhost'
+   原因：数据库密码不对。检查 config/settings.py 或环境变量 DB_PASSWORD。
+
+5) 报错 Unknown database 'gz_admission'
+   原因：库没建。执行第二节的建库命令。
+
+6) 后台登录页能打开但登录失败
+   原因：还没创建超级用户，执行第六节的命令。
+
+7) 打开首页是 404
+   原因：业务路由尚未开发，属正常现象。
+
+【前端】
+1) 报错 无法将“npm”项识别为 cmdlet
+   原因：Node.js 没安装或没加进 PATH。装好后必须重开终端再试。
+
+2) 报错 Port 5173 is already in use
+   原因：已有前端进程在跑。关闭旧窗口，或 npm run dev -- --port 5174。
+
+3) 报错 Cannot find module 'vue'
+   原因：node_modules 缺失。在 frontend 目录执行 npm install。
+
+4) 页面能打开但接口 404 / 连接失败
+   原因：后端没启动，或 vite.config.js 的代理配置被改。
+   先确认 http://127.0.0.1:8000/api/health/ 能正常返回。

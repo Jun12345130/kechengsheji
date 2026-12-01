@@ -1,0 +1,12 @@
+# Python 虚拟环境与缓存
+backend/.venv/
+__pycache__/
+*.pyc
+
+# 本地数据库
+backend/db.sqlite3
+
+# 前端依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/

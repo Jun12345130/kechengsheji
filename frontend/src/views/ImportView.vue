@@ -187,14 +187,14 @@ async function confirmImport() {
             v-model:file-list="fileList"
             :auto-upload="false"
             :limit="1"
-            accept=".xlsx,.csv"
+            accept=".csv"
             :disabled="uploading || !canWrite"
             :on-change="handleChange"
             :on-remove="handleRemove"
           >
             <el-button :disabled="uploading || !canWrite">选择文件</el-button>
             <template #tip>
-              <div class="muted small">支持 .xlsx / .csv；先校验不会写库。</div>
+              <div class="muted small">支持 .csv（UTF-8 或 GBK）；先校验不会写库。</div>
             </template>
           </el-upload>
         </el-form-item>

@@ -161,11 +161,23 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
   注意：账号保存在 MySQL 的 gz_admission 库中。
         从 SQLite 切到 MySQL 后旧账号不会自动迁移，需要重新创建。
 
-  当前已创建的账号：
-  用户名：admin
+  当前已创建的账号（共 3 个，均可从前端登录页登录）：
+  ------------------------------------------------------------------
+  用户名      所属组        角色       用途
+  admin       operator      operator   超级管理员，日常开发联调用
+  operator    operator      operator   业务操作员（可写）
+  viewer      viewer        viewer     只读角色（用于验证 403）
+  ------------------------------------------------------------------
+
+  角色由 Django 组（auth_group）承载，组名即角色名，只认
+  operator / viewer 两种；同时在两个组的用户按 operator 处理。
+
   密码：不在文档中记录，请向创建者索取。
-        需要修改密码时执行：
-        .venv\Scripts\python.exe manage.py changepassword admin
+        需要修改某个账号的密码时执行（把 <用户名> 换成实际账号）：
+        .venv\Scripts\python.exe manage.py changepassword <用户名>
+
+  查看账号与组对应关系（不显示密码），在 backend 目录执行：
+        .venv\Scripts\python.exe manage.py shell -c "from django.contrib.auth.models import User; [print(u.username, list(u.groups.values_list('name', flat=True))) for u in User.objects.all()]"
 
 
 七、停止服务

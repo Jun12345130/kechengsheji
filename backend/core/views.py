@@ -1,9 +1,11 @@
 from django.db import connection
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 
 @api_view(['GET'])
+@permission_classes([AllowAny])
 def health(request):
     """健康检查：验证后端服务与数据库连接是否正常。"""
     db_ok = False

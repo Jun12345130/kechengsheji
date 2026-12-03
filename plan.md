@@ -1,0 +1,380 @@
+# plan.md — 广州中考公办高中录取模拟系统 · 开发计划书
+
+> 版本：v1.1 ｜ 更新日期：2026-12-03
+> 定位：从项目起点到最终交付的**全阶段计划与验收清单**。
+> 配套：`project.md`（红线与边界，优先于本文件）、`progress.md`（当前进度）、`接口契约草案.md`（接口唯一权威，v1.1）。
+>
+> **版本规则**
+> 1. 本文件有版本号，计划调整时升版，并在文末「版本记录」写明改了什么。
+> 2. 阶段一旦开工，该阶段的验收编号不得重排；新增项追加到该阶段末尾。
+> 3. 阶段性收尾时可整体重排后续未开工阶段，但必须记录变更原因。
+> 4. 本文件只引用契约章节号，**不复制**契约中的字段表、枚举表与算法细则。
+
+---
+
+## 0. 项目交付物总览
+
+| 类别 | 交付物 |
+|---|---|
+| 代码 | `backend/`（Django + DRF）、`frontend/`（Vue 3 + Vite） |
+| 数据库 | MySQL `gz_admission`，全部迁移可从零重建 |
+| 文档 | `project.md`、`plan.md`、`progress.md`、`接口契约草案.md`（v1.2）、`项目启动说明.txt` |
+| 演示 | 三个账号（admin/operator/viewer，仅用户名与角色）、一份可复现的演示数据版本与运行记录 |
+| 验收 | 阶段一~七验收清单全部通过，证据为真实命令输出或浏览器可见状态 |
+
+---
+
+## 1. 里程碑总览
+
+| 阶段 | 主题 | 验收编号 | 状态 |
+|---|---|---|---|
+| 一 | 认证、权限、统一错误体、健康检查 | V1–V28 | 已完成 |
+| 二 | 元数据/选项、数据版本、六类基础数据 CRUD、bulk | V29–V63 | 已完成 |
+| 三 | 数据导入（CSV、模板、dry_run、部分成功） | V64–V84 | 未开工 |
+| 四 | 数据生成、规则参数、梯度预览 | V85–V108 | 未开工 |
+| 五 | 运行生命周期（预检/执行/轮询/取消）、余额、流水、事件、对账、投档算法 | V109–V145 | 未开工 |
+| 六 | 结果查询、统计、CSV 导出、两次运行对比 | V146–V175 | 未开工 |
+| 七 | 收尾：契约升版、部署与 DEBUG、全量回归、交付 | V176–V185 | 未开工 |
+
+跨阶段通用要求见第 9 节。
+
+---
+
+## 2. 阶段一：认证与权限（已完成，V1–V28）
+
+**目标**：前后端可登录，接口区分 operator/viewer，错误体统一。
+
+**范围**：`backend/accounts/`（登录/登出/me、IsOperator）、`backend/core/`（ApiError、异常处理、TraceIdMiddleware）、`frontend` 登录页与拦截器。
+
+**验收要点（V1–V28 归并）**
+- 登录成功返回 `{user:{id,username,role}, token}`；错误密码与不存在用户返回同一 `INVALID_CREDENTIALS`。
+- 缺用户名/密码 → 400 且 `field_errors` 含字段；GET 登录接口 → 405。
+- 无 token/坏 token 访问 `/api/auth/me/` → 401 `UNAUTHENTICATED`。
+- `me` 返回角色；`logout` 后原 token 失效。
+- 每个响应带 `trace_id`，且逐请求唯一。
+- viewer 访问 operator 专属视图 → 403 `PERMISSION_DENIED`；无组用户同样 403。
+- 全局默认 `IsAuthenticated`；仅登录接口与健康检查放行。
+- 前端：token 持久化、401 跳登录、403 提示、路由守卫。
+
+**结论**：通过（详见 `progress.md` 阶段一记录）。
+
+---
+
+## 3. 阶段二：基础数据域（已完成，V29–V63）
+
+**目标**：数据版本页与基础数据页从 404 变为真实可用。
+
+**范围**：新增 `backend/catalog/`、`backend/core/pagination.py`、`backend/core/idempotency.py`；修改 `config/settings.py`（INSTALLED_APPS + 分页）与 `config/urls.py`。
+
+**核心决定**
+- 方案 A：六类数据都带 `data_version_id`；未传时读写均取最新版本（id 最大）；版本间隔离，clone 复制数据行。
+- 分页 `{count, results}`，`page_size` 默认 20、上限 **200**（见 `project.md` D1）。
+- 幂等键 10 分钟窗口；锁定版本写入 409；仅 draft 版本可删除。
+
+**验收分组**
+- A 元数据与数据版本 V29–V39
+- B 六类 CRUD V40–V53
+- C 权限与锁定 V54–V58
+- D 回归与安全 V59–V63（V59 浏览器六页/CRUD/版本新建与复制提示/viewer 只读；V60 check+47 项测试；V61 构建；V62 敏感信息检索；V63 login→me→logout、迁移、账号基线）
+
+**结论**：V29–V63 全部通过（证据见 `progress.md`）。
+
+---
+
+## 4. 阶段三：数据导入（V64–V84）
+
+**目标**：六类基础数据支持 CSV 导入，先校验后落库，允许部分成功。
+
+**契约依据**：§3.5（`POST /api/imports/`、`GET /api/imports/{id}/`、`GET /api/imports/templates/{entity}/`）、§0.6 幂等、§0.5 错误体。
+
+**本阶段决定（2026-12-03 用户拍板）**
+- 仅支持 CSV，**不引入 openpyxl**，不修改依赖清单；`.xlsx/.xls` → 400 `UNSUPPORTED_FORMAT`（契约允许 xlsx/csv，本期收窄，登记 `project.md` D9）。
+- 跨实体引用使用业务编号：学校 `code`、考生 `student_no`、计划用 `high_school_code+batch+category+junior_school_code` 复合键。
+- 重复数据采用追加：文件内重复保留首行，库内已存在记 `DUPLICATE_IN_VERSION` 并跳过。
+- 锁定版本返回 409 `DATA_VERSION_LOCKED`（与阶段二 `CONFLICT` 的差异登记 D8）。
+- 导入记录（含 dry_run）持久化到 `ImportJob`。
+- dry_run 计数：`imported=0`、`skipped=invalid`、`total=valid+invalid`；`imported+skipped=total` 仅对正式导入成立（D10）。
+
+**允许改动**
+- 新增 `backend/imports/`（app：models/serializers/parsers/views/urls/tests/migrations）
+- `backend/config/settings.py`：仅 INSTALLED_APPS 增 `imports`
+- `backend/config/urls.py`：增 `include('imports.urls')`
+- `backend/core/`：仅按需扩展通用工具（不改既有行为）
+- `frontend/src/views/ImportView.vue` 与 `frontend/src/api/index.js`：仅联调修复
+
+**禁止改动**
+- 六类模型字段与阶段二接口行为、`/api/auth/*`、契约文件、`项目启动说明.txt`、依赖清单
+
+**验收清单**
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V64 | 匿名 GET `/api/imports/templates/students/` | 401 `UNAUTHENTICATED` |
+| V65 | operator GET students 模板 | 200 文件流，`text/csv; charset=utf-8`，`template_students.csv`，UTF-8 BOM，文件可被 Excel 打开 |
+| V66 | 依次下载六类模板 | 六类均 200，文件名分别为 `template_{entity}.csv` |
+| V67 | `dry_run=true` 上传全合法 CSV | 200，`status=validated`，`imported=0`，`total=valid` |
+| V68 | `dry_run=true` 上传含 2 行非法 | 200，`errors` 逐行含 `row/field/code/message/raw`，`total=valid+invalid` |
+| V69 | 正式导入含 2 行非法 | 201，`status=partial_success`，`imported+skipped=total`，合法行落库 |
+| V70 | 上传全部非法行 | 422 `IMPORT_NO_VALID_ROWS`，库内无新增 |
+| V71 | 不传 `data_version_id` | 400，`field_errors.data_version_id` |
+| V72 | 向 locked 版本导入 | 409 `DATA_VERSION_LOCKED` |
+| V73 | viewer POST `/api/imports/` | 403 `PERMISSION_DENIED` |
+| V74 | 缺 `Idempotency-Key` | 400，`field_errors['Idempotency-Key']` |
+| V75 | 同 key 重复提交同一文件 | 第二次回放首次响应，不产生重复数据 |
+| V76 | GET `/api/imports/{id}/` | 返回导入状态与统计（含 `errors`） |
+| V77 | GET 不存在的 import id | 404 `NOT_FOUND` |
+| V78 | `entity` 传非法值 | 400，`field_errors.entity` |
+| V79 | 上传 `.xlsx` 文件 | 400 `UNSUPPORTED_FORMAT`（本期只收 CSV） |
+| V80 | 导入 choices：行内计划业务键解析不到，或批次规则不符 | 该行进 `errors` 并被跳过，不落库 |
+| V81 | 导入后查基础数据列表 | 条数与导入 `imported` 一致 |
+| V82 | 前端 ImportView 全流程 | 选版本/选类型/上传→dry_run 错误表→确认导入→成功提示与计数 |
+| V83 | viewer 打开 ImportView | 写入口禁用；直接调接口 403 |
+| V84 | 回归抽样 | 阶段二 `manage.py test catalog` 全通过，V40–V53 抽样不回归 |
+| V84-1 | GBK 编码 CSV | 正常解析；无法识别编码 → 422 `IMPORT_BAD_ENCODING` |
+| V84-2 | 缺必需列 | 422 `IMPORT_BAD_HEADER`，`field_errors` 指出缺失列 |
+
+**交付物**：导入 app + 迁移、导入测试（不少于 24 项）、前端联调通过、`progress.md` 更新。
+
+---
+
+## 5. 阶段四：数据生成、规则参数、梯度预览（V85–V108）
+
+**目标**：按 seed 可复现地生成模拟数据；维护规则参数；预览完整梯度线。
+
+**契约依据**：§3.6、§3.7、§2.8（`RuleConfig`）、§2.19（梯度与控制线口径）。
+
+**允许改动**
+- 新增 `backend/generations/`、`backend/rules/`（或合并为 `backend/simulation/`，开工前二选一并在本文件升版说明）
+- `config/settings.py`（INSTALLED_APPS）、`config/urls.py`
+- `frontend`：`GenerationView.vue`、`RuleConfigView.vue` 与 `api/index.js` 仅联调修复
+
+**禁止改动**
+- 六类字段定义、阶段二接口行为、运行相关表（阶段五才建）、契约与启动说明
+
+**验收清单**
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V85 | 匿名 POST `/api/data-generations/` | 401 |
+| V86 | operator 按契约 §3.6 请求体生成 | 201，返回 `id/status/seed/counts`，`counts` 与实际行数一致 |
+| V87 | 相同 seed+scale+options 连续生成两次 | 两次数据内容完全一致（编号、分数、计划、志愿可比对） |
+| V88 | 仅改 seed | 数据内容不同 |
+| V89 | 目标版本先手工造数据再生成 | 生成前清空，旧数据不残留（前端需二次确认） |
+| V90 | 向 locked 版本生成 | 409 `DATA_VERSION_LOCKED` |
+| V91 | viewer POST 生成 | 403 |
+| V92 | 缺 `Idempotency-Key` | 400 |
+| V93 | GET `/api/data-generations/{id}/` | 返回状态与 counts；不存在 404 |
+| V94 | GET `/api/rule-configs/current/?data_version_id=` | 返回字段与契约 §2.8 一致；未保存时返回默认参数 |
+| V95 | PUT 保存规则（`top10_percent`） | 200，回填 `first_tier_line` |
+| V96 | `top10_percent` 计算 | `k=ceil(N×10%)`，同分整段进入第一梯度 |
+| V97 | `manual` 缺 `first_tier_line` | 422 且错误可定位 |
+| V98 | `tier_gap<=0`、`city_control_line<0`、考生数为 0 | 422，码分别为 `G1_NO_STUDENTS` 等契约枚举 |
+| V99 | 向 locked 版本 PUT 规则 | 409 |
+| V100 | viewer PUT 规则 | 403 |
+| V101 | POST `preview-tiers`（`top10_percent`） | 200，`tier_lines` 递减且末位不低于控制线 |
+| V102 | POST `preview-tiers`（`manual`） | 使用传入 `first_tier_line`，不与库内配置混用 |
+| V103 | 预览前后 GET 规则 | 配置未被修改（预览不落库） |
+| V104 | 前端 RuleConfigView | 预览梯度线表格/图与接口一致；保存成功提示 |
+| V105 | 前端 GenerationView | 生成成功显示 counts；清空已有数据有二次确认 |
+| V106 | viewer 打开两页 | 写入口禁用；接口 403 |
+| V107 | 回归抽样 | 阶段二测试与 V67–V81 抽样不回归 |
+| V108 | 数据规模 | 300 考生规模生成耗时记录实测值（不设硬阈值，但需可演示） |
+
+**交付物**：生成与规则 app + 迁移、测试不少于 20 项、前端两页联调通过。
+
+---
+
+## 6. 阶段五：运行生命周期与过程数据（V109–V145）
+
+**目标**：完成预检 → 异步执行（202+轮询）→ 进度 → 取消 → 余额/结转/事件 → 对账，并正确实现四批投档规则。
+
+**契约依据**：§3.8、§4.1–§4.3、§2.9–§2.18、§2.19（投档口径）、§0.7、§0.8。
+
+> 与契约 §7.2 的顺序差异：预检依赖 `Run` 实体，故把「预检」从第 5 步并入本阶段，阶段四只做生成/规则/预览。
+
+**允许改动**
+- 新增 `backend/runs/`（Run、批次状态、余额、流水、事件、预检/对账报告）
+- `backend/catalog/`：仅允许为「运行开始自动锁定版本」补充锁定入口（不改既有 CRUD 语义）
+- `config/settings.py`、`config/urls.py`
+- `frontend`：`RunsView.vue`、`RunDetailView.vue`、`composables/useRunPolling.js`、`useReconciliationGate.js` 仅联调修复
+
+**禁止改动**：结果与统计接口（阶段六）、契约、启动说明、依赖清单
+
+**验收清单**
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V109 | 匿名 POST `/api/runs/` | 401 |
+| V110 | operator 创建运行 | 201，`run_no` 形如 `RUN-YYYYMMDD-00X`，`status=draft` |
+| V111 | 同版本已有运行中再创建 | 409 `RUN_IN_PROGRESS` |
+| V112 | 版本不存在或数据不完整 | 409 `DATA_VERSION_NOT_READY` |
+| V113 | viewer 创建运行 | 403 |
+| V114 | GET `/api/runs/` | 分页；`status`/`data_version_id` 筛选生效；默认 `-created_at` |
+| V115 | GET `/api/runs/{id}/` | 详情字段齐全；不存在 404 |
+| V116 | POST `/api/runs/{id}/precheck/` | 200 `PrecheckReport`，问题码取自契约 §1 枚举 |
+| V117 | 构造无考生/无计划/志愿悬空 | `passed=false`，问题码与场景对应 |
+| V118 | 预检通过后 execute `batch=1` | 202 `queued`，返回 `accepted_at` |
+| V119 | 未预检直接 execute | 409 `PRECHECK_REQUIRED` |
+| V120 | 未执行第一批直接 `batch=3` | 409 `BATCH_OUT_OF_ORDER` |
+| V121 | 执行中再次 execute | 409 `RUN_IN_PROGRESS` |
+| V122 | 重复执行已完成批次 | 409 `BATCH_ALREADY_COMPLETED` |
+| V123 | `batch="all"` | 按 1→2→3→4 执行，终态 `succeeded` |
+| V124 | 轮询 `progress` | 字段随执行变化；终态后停止轮询（前端 800ms–1s） |
+| V125 | cancel | 202 `cancelled`；已完成批次结果保留 |
+| V126 | 取消后再 execute | 拒绝（`RUN_FINISHED` 或契约约定码） |
+| V127 | 运行开始 | 数据版本自动 `locked`（契约 §0.8） |
+| V128 | 锁定后改基础数据 | 409 |
+| V129 | GET `balances` | `batch` 必填；第二批按高中+初中；第三批含 `transferred_in` |
+| V130 | GET `transfers` | from/to/high_school 筛选生效；按 `created_at` 升序 |
+| V131 | GET `events` | 分页默认 50、上限 200；筛选参数全部生效 |
+| V132 | GET `reconciliation` | 返回 `passed` 与明细；运行结束后调用 |
+| V133 | 第一批规则 | 按 `exam_rank` 升序；门槛 ≥ 计划控制线；不参与梯度投档 |
+| V134 | 第二批规则 | 校内竞争；不同初中名额不互相挤占；同分按 `tie_break_no` |
+| V135 | 第三、四批规则 | 梯度线 + 志愿轮次；第四批计划独立、不接收结转 |
+| V136 | 结转 | 第一、二批未用计划按契约 §2.12 口径结转，流水与余额一致 |
+| V137 | 可复现性 | 同一数据版本 + 同参数两次运行结果一致 |
+| V138 | 前端 RunsView / RunDetail | 创建、按批执行、进度轮询、取消按钮状态正确 |
+| V139 | 前端门禁 | 预检失败阻断执行；对账 `passed=false` 阻断结果页 |
+| V140 | viewer 视角 | 执行/取消入口禁用；接口 403 |
+| V141 | 规模实测 | 300 考生 `batch=all` 可完成，记录耗时与峰值数据量 |
+| V142 | 数据一致性 | 运行结束对账 `passed=true`；版本计数与结果一致 |
+| V143 | 错误体 | 运行相关所有错误均走统一错误体，无裸 500 |
+| V144 | 并发保护 | 两个执行请求先后到达只有一个被接受 |
+| V145 | 回归抽样 | 阶段二/三/四测试与抽样验收不回归 |
+
+**交付物**：运行 app + 迁移、投档算法实现、测试不少于 35 项、前端两页联调通过。
+
+---
+
+## 7. 阶段六：结果、统计、导出、对比（V146–V175）
+
+**目标**：结果可查、可统计、可导出 CSV、可对比两次运行。
+
+**契约依据**：§4.4–§4.7、§2.13–§2.15、§1.7 未录取原因码。
+
+**允许改动**
+- 新增 `backend/results/`（或复用 `runs/` 内的 results 模块，开工前定并升版）
+- `frontend`：结果/统计/对比页与 `api/index.js` 仅联调修复
+- `config/settings.py`、`config/urls.py`
+
+**禁止改动**：投档算法（阶段五已定）、契约、启动说明、依赖清单
+
+**验收清单**
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V146 | 匿名访问结果接口 | 401 |
+| V147 | viewer 访问结果接口 | 200（只读放行） |
+| V148 | students 列表筛选 | `status/batch/high_school_id/junior_school_id/keyword/min_score/max_score` 均生效 |
+| V149 | 未录取考生 | `admitted_*` 全为 `null` |
+| V150 | 考生详情 | 含全部批次志愿与 `reason_code`（契约 §1.7 枚举或 `UNKNOWN`） |
+| V151 | plans 列表筛选 | `batch/high_school_id/category/has_remaining` 生效 |
+| V152 | 计划详情 | `admitted_students` 分页；无录取时 `min_admitted_score` 与 `last_admitted_student` 均为 `null` |
+| V153 | 初中名额详情 | 返回 `junior_school` 与 `plans[]`（`plan_id/high_school_name/initial_quota/admitted_count/remaining_quota`） |
+| V154 | stats 概览 | `overview` 字段齐全；`completion_rate` 为 0–1 小数 |
+| V155 | stats 分批 | 四批齐全；`admitted_count` 合计与 `overview` 一致 |
+| V156 | 分数分布 | 分段计数合计等于总考生数 |
+| V157 | `min_score_by_plan` | 与计划结果接口一致 |
+| V158 | 前端考生结果页 | 列表/详情/筛选与接口一致 |
+| V159 | 前端计划结果页 | 列表/详情/录取名单正确 |
+| V160 | 前端初中名额页 | 名额与余额展示正确 |
+| V161 | 前端统计页 | ECharts 图与后端数字一致 |
+| V162 | 导出 students CSV | `text/csv; charset=utf-8`，UTF-8 BOM，文件名正确 |
+| V163 | 导出 plans/transfers/stats | 三类均成功，列头与契约一致 |
+| V164 | 导出带筛选 | 导出行数等于同条件列表 `count` |
+| V165 | `format=xlsx` | 400 `UNSUPPORTED_FORMAT` |
+| V166 | viewer 导出 CSV | 200（只读允许） |
+| V167 | diff 考生 | `base/other/changed/choice_diff` 结构正确 |
+| V168 | diff 计划 | 三项指标对比正确，`changed` 正确 |
+| V169 | diff 跨数据版本 | 按契约拒绝并给出明确错误码 |
+| V170 | diff 参数缺失/同时传 | 400，`field_errors` 定位 |
+| V171 | 前端对比页 | 差异展示与接口一致 |
+| V172 | 前端跨运行隔离 | 切换 `run_id` 重新拉取，不复用旧缓存 |
+| V173 | 导出失败 | 返回 JSON 错误，不返回空文件 |
+| V174 | 统计与明细一致 | 总数、分批、计划结果三者互相对齐 |
+| V175 | 回归抽样 | 阶段二~五测试与抽样验收不回归 |
+
+**交付物**：结果/统计/导出/对比实现、测试不少于 30 项、前端四页联调通过。
+
+---
+
+## 8. 阶段七：收尾与交付（V176–V185）
+
+**目标**：把项目整理成可交付、可复现、可演示的最终状态。
+
+**允许改动**：`config/settings.py`（DEBUG/环境变量，需负责人授权）、`接口契约草案.md`（升 v1.2）、`项目启动说明.txt`（由负责人维护，AI 仅提供草案）、三份 md、README 类说明；不得改变已验收接口行为。
+
+**验收清单**
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V176 | 启动说明补充演示账号 | 仅用户名+角色，无密码；三份 md 被索引 |
+| V177 | 契约升 v1.2 | 回填 D1（page_size 200 / 无 next/previous）、D2（手动锁定）、D4（draft 删除），版本记录留痕 |
+| V178 | 全量回归 | `manage.py check` 0 issues；全部测试 0 failure / 0 error |
+| V179 | 前端构建 | `npm run build` 成功；`dist/` 不入库 |
+| V180 | 端到端演示 | 建版本→导入/生成→规则→预检→执行→结果→统计→导出→对比 全流程走通 |
+| V181 | 安全检索 | 仓库无密码/`SECRET_KEY`/token；日志无敏感信息 |
+| V182 | 数据库密码 | 改为只读环境变量，默认值不含真实密码（需负责人授权后执行） |
+| V183 | 迁移可重建 | 空库 `migrate` 成功；演示数据可由脚本重建 |
+| V184 | 文档一致性 | 三份 md 与实现状态一致，无过期描述 |
+| V185 | 交付清单 | 代码、文档、演示数据、启动说明齐备；`git` 提交需负责人明确授权 |
+
+---
+
+## 9. 跨阶段通用要求（每个阶段都必须满足）
+
+1. **权限**：GET 对 viewer 放行；写操作仅 operator；匿名 401。
+2. **分页**：`{count, results}`，`page` 默认 1，`page_size` 默认 20、上限 200；非法参数 400。
+3. **错误体**：`{code, message, detail, field_errors, trace_id}`；校验错误必须进 `field_errors`。
+4. **幂等**：POST/PUT/PATCH 必须带 `Idempotency-Key`；同 key 不同请求体 409。
+5. **锁定**：locked 版本任何写操作 409；运行开始自动锁定。
+6. **运行隔离**：所有过程与结果数据挂在 `run_id` 下。
+7. **测试**：每阶段新增测试不少于 20 项，且阶段收尾跑全量测试。
+8. **证据**：每项验收记录「步骤/期望/实际输出/证据来源」。
+9. **文档**：每阶段结束更新 `progress.md`；计划变化升 `plan.md` 版本。
+10. **回归**：每阶段收尾抽样回归此前已验收接口。
+
+---
+
+## 10. 风险与依赖
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| 四批投档规则理解偏差 | 结果不可信，返工大 | 阶段五开工前用契约 §2.19 写一份算法伪代码，负责人确认后再编码 |
+| 导入模板与前端字段不一致 | 联调反复 | 阶段三开工先读 `baseEntities.js` 与契约 §2.2–2.7 对齐列名 |
+| 生成数据与规则参数耦合 | 梯度线不可复现 | 阶段四固定 seed + 参数快照，测试断言可复现 |
+| 异步执行与轮询的实现方式 | 202 语义无法满足 | 阶段五采用线程/后台任务 + 数据库状态机，明确不引入 Celery |
+| 现有 `catalog` 被阶段五改动 | 阶段二回归 | 锁定入口最小化改动，改前跑 `test catalog` |
+| 契约与实现偏差累积 | 后期文档失真 | 阶段七统一升 v1.2，过程登记在 `project.md` D1–D10 |
+| 数据规模上升 | 轮询/导出变慢 | 验收规模锁定在几百考生；导出用流式生成作为备选 |
+
+---
+
+## 11. 契约覆盖对照（判断 `接口契约草案.md` 能否删除）
+
+| 契约章节 | 本计划/规则文档是否覆盖 | 说明 |
+|---|---|---|
+| §0.1–0.8 通用约定 | 部分覆盖 | 分页上限与响应结构存在已知偏差（D1），其余以契约为准 |
+| §1 枚举定义（batch/category/reason_code 等） | 未包含 | 枚举取值表只在契约中，删除会丢规格 |
+| §2.1–2.7 六类对象字段 | 未包含 | 已在代码实现，但字段表仍在契约中 |
+| §2.8 规则参数 | 未包含 | 阶段四实现时才落地 |
+| §2.9–2.18 运行/余额/流水/结果/报告 | 未包含 | 阶段五、六实现时才落地 |
+| §2.19 投档口径 | 未包含 | 算法细则是验收依据，不能丢 |
+| §3.1–3.4 已实现接口 | 引用覆盖 | 路径与行为记录在 `progress.md` 与代码 |
+| §3.5–3.8 导入/生成/规则/运行 | 引用覆盖 | 本文件按章节引用，字段细节仍查契约 |
+| §4.1–4.7 过程与结果接口 | 引用覆盖 | 同上 |
+| §4.8 页面与接口对照 | 部分覆盖 | 阶段表中列出页面归属 |
+| §5 技术栈说明 | 部分覆盖 | `project.md` §2 记录版本，用途说明未复制 |
+| §6 登录与权限 | 部分覆盖 | 方案 B 已落地，论证过程未复制 |
+| §7 落地建议与版本记录 | 部分覆盖 | 红线与顺序已吸收，原文未复制 |
+
+**结论：契约未被三份文档完整包含，必须保留。** 保留方式：作为接口唯一权威规格，三份文档只引用章节号；阶段七统一升到 v1.2。
+
+---
+
+## 12. 版本记录
+
+| 版本 | 日期 | 说明 |
+|---|---|---|
+| v1.0 | 2026-12-03 | 首版：阶段一~七全量计划、V64–V185 验收编号、契约覆盖对照、风险表 |
+| v1.1 | 2026-12-03 | 阶段三改为仅 CSV（不引入 openpyxl）；更新 V65/V66/V79/V80；新增 V84-1/V84-2；登记 D8–D10 |

@@ -47,11 +47,9 @@ export const importApi = {
   upload: (formData) => post('/imports/', formData, { timeout: 120000 }),
   get: (id) => get(`/imports/${id}/`),
   downloadTemplate: (entity) =>
-    download(`/imports/templates/${entity}/`, {}, `template_${entity}.xlsx`, [
-      'application/vnd.openxmlformats',
-      'application/vnd.ms-excel',
-      'application/octet-stream',
+    download(`/imports/templates/${entity}/`, {}, `template_${entity}.csv`, [
       'text/csv',
+      'application/octet-stream',
     ]),
 }
 

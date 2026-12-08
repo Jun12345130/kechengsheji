@@ -1,6 +1,6 @@
 # plan.md — 广州中考公办高中录取模拟系统 · 开发计划书
 
-> 版本：v1.1 ｜ 更新日期：2026-12-03
+> 版本：v1.2 ｜ 更新日期：2026-12-08
 > 定位：从项目起点到最终交付的**全阶段计划与验收清单**。
 > 配套：`project.md`（红线与边界，优先于本文件）、`progress.md`（当前进度）、`接口契约草案.md`（接口唯一权威，v1.1）。
 >
@@ -30,8 +30,8 @@
 |---|---|---|---|
 | 一 | 认证、权限、统一错误体、健康检查 | V1–V28 | 已完成 |
 | 二 | 元数据/选项、数据版本、六类基础数据 CRUD、bulk | V29–V63 | 已完成 |
-| 三 | 数据导入（CSV、模板、dry_run、部分成功） | V64–V84 | 未开工 |
-| 四 | 数据生成、规则参数、梯度预览 | V85–V108 | 未开工 |
+| 三 | 数据导入（CSV、模板、dry_run、部分成功） | V64–V84 | 已完成 |
+| 四 | 数据生成、规则参数、梯度预览 | V85–V108 | 进行中 |
 | 五 | 运行生命周期（预检/执行/轮询/取消）、余额、流水、事件、对账、投档算法 | V109–V145 | 未开工 |
 | 六 | 结果查询、统计、CSV 导出、两次运行对比 | V146–V175 | 未开工 |
 | 七 | 收尾：契约升版、部署与 DEBUG、全量回归、交付 | V176–V185 | 未开工 |
@@ -143,8 +143,28 @@
 
 **契约依据**：§3.6、§3.7、§2.8（`RuleConfig`）、§2.19（梯度与控制线口径）。
 
+**本阶段决定（2026-12-08 用户拍板）**
+- 新建单个 `backend/simulation/` app，承载数据生成与规则参数，不拆 `generations/` + `rules/`。
+- 生成完整四批数据：第一批自主招生、第二批名额分配、第三批统招、第四批统招；不只生成基础数据。
+- 计划数按任务书比例推导：每校总计划 = `quota_per_junior × 初中数 × 2`；第一批自招 = `int(总计划 × 10%)`；第二批每初中名额 = `quota_per_junior`；第三批统招 = 总计划 − 自招 − 名额；第四批校总计划全部计入第四批统招。
+- `top10_percent` 算出的 `G₁ < L` 时返回 `422 TIER_LINE_INVALID`，不生成低于控制线的梯度。
+- 生成接口 `counts` 返回六类实体实际行数，含 `qualifications`（契约示例未列，作为向后兼容扩展，登记 `project.md` D11）。
+- 规则参数未保存时 GET 实时计算返回默认值（`492 / top10_percent / 40`），不落库（D12）；参数非法统一 `422 TIER_LINE_INVALID`，考生数为 0 为 `422 G1_NO_STUDENTS`（D13）。
+
+**本阶段新增结构（`backend/simulation/`）**
+- `models.py`：`DataGeneration`（生成任务与 counts）、`RuleConfig`（每版本一条规则快照）。
+- `services.py`：`generate_data()`（清空重建、固定 seed、四批数据）、`compute_tiers()`（G₁/tier_lines）、`rule_config_payload()`。
+- `views.py` / `urls.py`：`POST/GET /api/data-generations/`、`GET/PUT /api/rule-configs/current/`、`POST /api/rule-configs/preview-tiers/`。
+
+**生成细则（固定顺序，保证同 seed 可复现）**
+- 初中 `J001…`、高中 `H001…`、考生 `考生001…`、高中名 `第X中学`；先建校、再建考生、再建计划、再建资格、最后建志愿。
+- 分数 `random.gauss(600, 60)` 截断到 300–750 且保留 1 位小数；同分内 `tie_break_no` 从 1 递增且唯一。
+- 每所三批校随机抽取 `min(考生数, max(2, 自招名额 × 2))` 名考生赋予资格，`exam_rank` 校内唯一。
+- 志愿：一批仅限有资格者填 1 个；二批限本初中名额计划最多 3 个；三、四批各最多 6 个；批次与计划类别严格匹配。
+- 生成前按 `Choice → Qualification → Student → Plan → HighSchool → JuniorSchool` 顺序清空目标版本数据。
+
 **允许改动**
-- 新增 `backend/generations/`、`backend/rules/`（或合并为 `backend/simulation/`，开工前二选一并在本文件升版说明）
+- 新增 `backend/simulation/`（已定，见上文本阶段决定与新增结构）
 - `config/settings.py`（INSTALLED_APPS）、`config/urls.py`
 - `frontend`：`GenerationView.vue`、`RuleConfigView.vue` 与 `api/index.js` 仅联调修复
 
@@ -378,3 +398,4 @@
 |---|---|---|
 | v1.0 | 2026-12-03 | 首版：阶段一~七全量计划、V64–V185 验收编号、契约覆盖对照、风险表 |
 | v1.1 | 2026-12-03 | 阶段三改为仅 CSV（不引入 openpyxl）；更新 V65/V66/V79/V80；新增 V84-1/V84-2；登记 D8–D10 |
+| v1.2 | 2026-12-08 | 阶段三标记完成；阶段四定为单个 `simulation` app；写入四批生成公式、生成细则、counts 扩展与规则错误码口径；登记 D11–D13 |

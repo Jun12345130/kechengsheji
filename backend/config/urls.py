@@ -7,4 +7,5 @@ urlpatterns = [
     path('api/', include('accounts.urls')),
     path('api/', include('catalog.urls')),
     path('api/', include('imports.urls')),
+    path('api/', include('simulation.urls')),
 ]

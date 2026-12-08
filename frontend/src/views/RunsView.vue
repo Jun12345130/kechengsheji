@@ -27,7 +27,7 @@ const createForm = reactive({ mode: 'all' })
 const canWrite = computed(() => session.isOperator)
 const hasVersion = computed(() => Boolean(app.currentDataVersionId))
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
-const canCreate = computed(() => canWrite.value && hasVersion.value && !locked.value)
+const canCreate = computed(() => canWrite.value && hasVersion.value)
 
 function modeLabel(mode) {
   if (mode === 'all') return '一次跑完（all）'
@@ -42,10 +42,6 @@ function openCreate() {
   }
   if (!app.currentDataVersionId) {
     ElMessage.warning('请先在顶部选择数据版本')
-    return
-  }
-  if (locked.value) {
-    ElMessage.warning('当前数据版本已锁定，请先复制为新版本再创建运行')
     return
   }
   createForm.mode = 'all'
@@ -125,7 +121,7 @@ function goDetail(row) {
     />
     <el-alert
       v-else-if="locked"
-      title="当前数据版本已锁定，无法新建运行。请在「数据版本」中复制为新版本。"
+      title="当前数据版本已锁定：锁定仅禁止修改基础数据，仍可基于该版本新建运行。"
       type="warning"
       :closable="false"
       show-icon

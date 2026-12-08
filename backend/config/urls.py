@@ -8,4 +8,5 @@ urlpatterns = [
     path('api/', include('catalog.urls')),
     path('api/', include('imports.urls')),
     path('api/', include('simulation.urls')),
+    path('api/', include('runs.urls')),
 ]

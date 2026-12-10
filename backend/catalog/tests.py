@@ -236,6 +236,39 @@ class DataVersionApiTests(CatalogApiTestBase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(DataVersion.objects.filter(pk=draft.id).exists())
 
+    def test_delete_draft_version_cascades_data(self):
+        draft = DataVersion.objects.create(version_no='v20260101-03', year=2026)
+        high = HighSchool.objects.create(data_version=draft, code='H900', name='测试高中')
+        junior = JuniorSchool.objects.create(data_version=draft, code='J900', name='测试初中')
+        student = Student.objects.create(
+            data_version=draft,
+            student_no='S900',
+            name='测试考生',
+            junior_school=junior,
+            total_score='600.0',
+            tie_break_no=1,
+        )
+        plan = Plan.objects.create(
+            data_version=draft,
+            year=2026,
+            high_school=high,
+            batch=3,
+            category='unified',
+            initial_quota=10,
+        )
+        Choice.objects.create(
+            data_version=draft,
+            student=student,
+            batch=3,
+            order_no=1,
+            high_school=high,
+            plan=plan,
+        )
+        response = self.client.delete(f'/api/data-versions/{draft.id}/')
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(DataVersion.objects.filter(pk=draft.id).exists())
+        self.assertEqual(Student.objects.filter(data_version=draft).count(), 0)
+
     def test_delete_locked_version_conflicts(self):
         self.version.status = DataVersion.STATUS_LOCKED
         self.version.save(update_fields=['status'])

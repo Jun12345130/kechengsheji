@@ -8,6 +8,11 @@
 kechengsheji\
 ├── backend\      Django 后端（端口 8000）
 ├── frontend\     Vue3 + Vite 前端（端口 5173）
+├── README.md     交付清单（第一次接手先看这个）
+├── plan.md       全阶段计划与 V1–V185 验收编号
+├── project.md    红线、边界、环境事实与已知偏差
+├── progress.md   当前进度、阶段证据与下一步
+├── 接口契约草案.md  接口唯一权威规格（v1.2）
 ├── .gitignore
 └── 项目启动说明.txt（本文件）
 
@@ -31,6 +36,14 @@ MySQL 驱动     ：PyMySQL 1.2.4
                  连接参数可在 config/settings.py 用环境变量 DB_NAME / DB_USER /
                  DB_PASSWORD / DB_HOST / DB_PORT 覆盖
 
+【环境变量（启动前必读）】
+数据库密码不再写在代码里，必须由环境变量 DB_PASSWORD 提供，
+未设置时连接会报 1045 Access denied（using password: NO）。
+PowerShell 设置方式（只对当前窗口有效）：
+   $env:DB_PASSWORD = "本机 MySQL root 密码"
+Django 密钥 DJANGO_SECRET_KEY 未设置时使用仅限开发的占位值；
+正式部署必须设置为随机长字符串。两者都不得写入仓库或文档。
+
 【前端】
 Node.js        ：v26.14.0，安装在 D:\nodejs（已加入系统 PATH）
 npm            ：11.21.3
@@ -50,6 +63,9 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 二、别人拿到项目后，首次安装步骤
 ----------------------------------------
 【后端】
+0) 先设置数据库密码环境变量（见第一节），否则后续命令都会连接失败
+   $env:DB_PASSWORD = "本机 MySQL root 密码"
+
 1) 进入 backend 目录后创建虚拟环境（只需一次）
    python -m venv .venv
 
@@ -62,6 +78,11 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    建库命令（MySQL 命令行或任意客户端执行一次）：
    CREATE DATABASE IF NOT EXISTS gz_admission
      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+4) 重建演示数据（可选；幂等，重复执行结果一致）
+   .venv\Scripts\python.exe manage.py seed_demo_data
+   默认生成数据版本 v-demo-seed：4 初中 / 6 高中 / 120 考生 / 26 计划。
+   加 --version-no 可指定版本号；锁定版本会拒绝重建。
 
 【前端】
 前置条件：电脑已安装 Node.js（建议 20 以上），终端能执行 node -v
@@ -77,6 +98,9 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 
 三、启动后端服务
 ----------------------------------------
+启动前先确认当前终端已设置 DB_PASSWORD（见第一节），
+否则健康检查里的 database 会返回 error。
+
 方式1（推荐）：在 backend 文件夹的地址栏输入 powershell 回车，然后执行
    .venv\Scripts\python.exe manage.py runserver
 
@@ -224,8 +248,8 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 6) 后台登录页能打开但登录失败
    原因：还没创建超级用户，执行第六节的命令。
 
-7) 打开首页是 404
-   原因：业务路由尚未开发，属正常现象。
+7) 打开前端首页被重定向到登录页
+   原因：未登录或 Token 失效，属正常现象，用第六节的账号登录即可。
 
 【前端】
 1) 报错 无法将“npm”项识别为 cmdlet
@@ -240,3 +264,29 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 4) 页面能打开但接口 404 / 连接失败
    原因：后端没启动，或 vite.config.js 的代理配置被改。
    先确认 http://127.0.0.1:8000/api/health/ 能正常返回。
+
+
+十、交付文档与接口速览
+----------------------------------------
+文档索引（第一次接手按顺序读）：
+   README.md          交付清单、快速启动、验收摘要
+   plan.md            全阶段计划、V1–V185 验收编号
+   project.md         红线、环境事实、已知偏差 D1–D17
+   progress.md        当前做到哪、阶段证据、下一步
+   接口契约草案.md     接口唯一权威规格（v1.2，文末 §7.7 为实现偏差附录）
+
+接口速览（均需登录；viewer 只读，写操作 403）：
+   POST /api/auth/login/                       登录，返回 Token
+                                              请求头格式：Token <key>（不是 Bearer）
+   GET  /api/data-versions/                    数据版本
+   GET  /api/runs/                             运行列表
+   GET  /api/runs/{id}/results/students/       考生结果（分页/筛选/排序）
+   GET  /api/runs/{id}/results/plans/          计划结果
+   GET  /api/runs/{id}/results/junior-schools/{junior_id}/   初中名额
+   GET  /api/runs/{id}/stats/                  统计
+   GET  /api/runs/{id}/export/?type=students&format=csv      CSV 导出
+   GET  /api/runs/{id}/diff/{other_id}/?student_id=...      运行对比
+                                               student_id 与 plan_id 二选一
+
+部署约束：投档执行器为进程内线程，必须单进程 runserver，
+          不要用多 worker 方式启动（会与轮询/取消机制失配）。

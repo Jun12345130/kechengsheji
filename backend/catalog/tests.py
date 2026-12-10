@@ -107,7 +107,7 @@ class MetaApiTests(CatalogApiTestBase):
         self.assertEqual(
             set(body),
             {'batch', 'category', 'school_type', 'status',
-             'qualification_status', 'data_version_status', 'reason_code'},
+             'qualification_status', 'data_version_status'},
         )
         self.assertEqual([item['value'] for item in body['batch']], [1, 2, 3, 4])
         self.assertEqual(

@@ -11,7 +11,6 @@ from accounts.permissions import IsOperator
 from core.exceptions import ApiError
 from core.idempotency import IdempotencyMixin
 from core.pagination import StandardPagination
-from results.constants import REASON_CODE_ENUM
 
 from . import filters
 from .models import (
@@ -61,7 +60,6 @@ ENUMS = {
         {'value': 'draft', 'label': '草稿'},
         {'value': 'locked', 'label': '已锁定'},
     ],
-    'reason_code': REASON_CODE_ENUM,
 }
 
 

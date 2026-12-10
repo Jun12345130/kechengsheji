@@ -15,14 +15,14 @@
 | 项目 | 状态 |
 |---|---|
 | 快照日期 | 2026-12-10 |
-| 当前阶段 | **阶段六（结果查询 + 统计 + CSV 导出 + 运行对比）已完成；阶段七未开工** |
-| 已完成验收编号 | 阶段一 `V1–V28`、阶段二 `V29–V63`、阶段三 `V64–V84`、阶段四 `V85–V108`、阶段五 `V109–V145`、阶段六 `V146–V175`（全部通过） |
-| 未开工验收编号 | 阶段七 `V176–V185` |
-| 后端 | Django 5.2.19 + DRF；`catalog`、`imports`、`simulation`、`runs`、`results` 五个 app，`results` 为只读聚合无迁移；导入仅支持 CSV |
-| 前端 | Vue 3 + Vite，14 条路由已就位；投档运行与结果五页（考生/计划/初中名额/统计/对比）均已联调，`npm run build` 通过 |
-| 数据库 | MySQL 8 `gz_admission` 已启动；演示数据仍为 2026-12-02 快照，阶段六验收临时数据已清理 |
+| 当前阶段 | **阶段七（收尾与交付）已完成；V1–V185 全部通过，项目进入交付维护** |
+| 已完成验收编号 | 阶段一 `V1–V28`、阶段二 `V29–V63`、阶段三 `V64–V84`、阶段四 `V85–V108`、阶段五 `V109–V145`、阶段六 `V146–V175`、阶段七 `V176–V185`（全部通过） |
+| 未开工验收编号 | 无 |
+| 后端 | Django 5.2.19 + DRF；`catalog`、`imports`、`simulation`、`runs`、`results` 五个 app，`results` 为只读聚合无迁移；导入仅支持 CSV；新增 `seed_demo_data` 演示数据命令 |
+| 前端 | Vue 3 + Vite，14 条路由；投档运行与结果五页均已联调，`npm run build` 通过 |
+| 数据库 | MySQL 8 `gz_admission`；测试数据已清空，仅保留账号与 seed 演示版本 `v-demo-seed`（draft，可随时重建） |
 | 服务端口 | 后端 8000，前端 5173（Vite 监听 `::1`，用 `http://localhost:5173/` 访问；代理 `/api` → `127.0.0.1:8000`） |
-| 阻断项 | 无。可随时从阶段七开工 |
+| 阻断项 | 无。交付内容见 [README.md](./README.md) |
 
 > 开工前提醒：本机 MySQL 未随系统启动时，`manage.py` 任何命令都会报
 > `2003 Can't connect to MySQL server on '127.0.0.1'`，先启动 MySQL 服务即可，不是代码问题。
@@ -39,7 +39,7 @@
 | 四 | 数据生成 + 规则参数 + 梯度预览 | V85–V108 | ✅ 已完成 |
 | 五 | 运行生命周期 + 预检 + 四批次投档算法 | V109–V145 | ✅ 已完成 |
 | 六 | 结果查询 + 统计 + CSV 导出 + 运行对比 | V146–V175 | ✅ 已完成 |
-| 七 | 收尾：文档、演示脚本、全链路回归与交付 | V176–V185 | ⬜ 未开工 |
+| 七 | 收尾：文档、演示脚本、全链路回归与交付 | V176–V185 | ✅ 已完成 |
 
 各阶段允许改动范围、禁止改动清单与逐条验收标准，见 [plan.md](./plan.md) 对应章节，不要凭记忆施工。
 
@@ -143,16 +143,38 @@
 - 修复记录：DRF 会把 `?format=` 当渲染器后缀直接 404，导出视图覆写 `perform_content_negotiation` 后 `format=xlsx` 才能按契约返回 400 `UNSUPPORTED_FORMAT`；`catalog` 枚举断言的键集合补齐 `reason_code`。
 - 验收产生的临时数据版本、临时账号（`_accept6`）与临时脚本均已删除，演示库未污染。
 
+### 3.7 阶段七（V176–V185）
+
+| 验收项 | 结果 |
+|---|---|
+| V176 启动说明 | `项目启动说明.txt` 补四份 md 索引、`DB_PASSWORD` / `DJANGO_SECRET_KEY` 环境变量要求、`seed_demo_data` 步骤、results 接口速览与单进程约束；账号表仅用户名+角色 |
+| V177 契约升版 | `接口契约草案.md` 升 v1.2：回填 D1（`page_size` 200 / 仅 `{count,results}`）、D2（手动锁定接口）、D4（draft 删除级联）；新增 §7.7 偏差附录（D5、D7–D17）；版本记录留痕 |
+| V178 全量回归 | `manage.py check` 0 issues；`manage.py test` **254 项全部通过**（250 项既有 + D4 级联删除 1 项 + seed 命令 3 项） |
+| V179 前端构建 | `npm run build` 成功（仅既有 chunk>500kB 警告）；`dist/` 未入库 |
+| V180 端到端演示 | 真实 HTTP 全链路通过：登录 → 建版本 → 生成 → 规则 → 预检 → 执行 → 结果/统计 → CSV → 第二次运行 → 运行对比；脚本输出 `E2E_ALL_PASS`，清理输出 `CLEANED` |
+| V181 安全检索 | `git grep` 检索密码、`django-insecure`、`SECRET_KEY='...'` 无命中；日志无敏感信息 |
+| V182 数据库密码 | `settings.py` 的 `DB_PASSWORD` 改为仅读环境变量、默认空串；`SECRET_KEY` 读 `DJANGO_SECRET_KEY`，默认仅开发占位值 |
+| V183 迁移可重建 | 新建临时空库 `gz_admission_migrate_check` → `migrate` 全部 app 成功 → 删库；`seed_demo_data` 重复执行幂等（120 考生 / 26 计划 / 64 资格 / 1131 志愿） |
+| V184 文档一致性 | `progress.md` / `plan.md` / `project.md` 与实现状态同步；契约与偏差处置一致 |
+| V185 交付清单 | 新建 [README.md](./README.md)，汇总代码、文档、演示数据、账号、启动方式、验收摘要与约束 |
+
+- 实现要点：新增 `catalog/management/commands/seed_demo_data.py`（复用 `generate_data` 与 `resolve_rule_values`，固定 seed=20261201，幂等，锁定版本拒绝执行）及 `tests_seed.py` 3 项测试。
+- D4 修复：`DataVersionDetailView.perform_destroy` 先按 `Choice → Qualification → Student → Plan → HighSchool → JuniorSchool → RuleConfig → DataGeneration → ImportJob` 顺序清空子数据，再删版本；新增 `test_delete_draft_version_cascades_data`。
+- 数据清理（经负责人确认）：删除本次会话遗留的 `v20261210-01/02/03`（locked，6 条运行）与阶段二验收遗留的 `v20261202-02/-03`，随后用 `seed_demo_data` 重建 `v-demo-seed`；库内仅保留 admin/operator/viewer 三个账号与演示版本。
+- 临时脚本 `backend/_stage7_e2e.py` 与日志 `_stage7_baseline.log`、`_stage7_full.log` 已删除；未执行 git 提交。
+
 ---
 
-## 4. 演示数据与账号（截止 2026-12-02 验收）
+## 4. 演示数据与账号（截止 2026-12-10 验收）
 
 ### 4.1 数据版本
 
 | 版本号 | 状态 | 高中 | 初中 | 考生 | 计划 | 志愿 |
 |---|---|---|---|---|---|---|
-| `v20261202-02` | locked | 2 | 1 | 3 | 2 | 3 |
-| `v20261202-03` | draft | 2 | 1 | 3 | 2 | 3 |
+| `v-demo-seed` | draft | 6 | 4 | 120 | 26 | 1131 |
+
+- `v-demo-seed` 由 `manage.py seed_demo_data` 生成，固定 seed=20261201，可重复执行（幂等）；删除后重新执行即可复现同一份数据。
+- 历史验收数据（`v20261202-02/-03`）与本次会话遗留的临时版本/运行已在阶段七经负责人确认后清理。
 
 ### 4.2 账号（只记用户名与角色，**任何文档/仓库/日志都不得出现密码**）
 
@@ -163,43 +185,44 @@
 | `viewer` | viewer | 只读 |
 
 - 数据库连接信息、账号密码只保存在本机（`.env` / 本地记忆），`.gitignore` 已覆盖 `.env*`。
-- `backend/config/settings.py` 中的数据库密码兜底值属阶段一遗留（偏差 D5），阶段七统一清理。
+- 数据库密码已改为仅读环境变量 `DB_PASSWORD`（默认空串），`DJANGO_SECRET_KEY` 同理；偏差 D5 已关闭。
 
 ---
 
 ## 5. 已知偏差与遗留问题
 
-详细条目与处置结论见 [project.md](./project.md)「已知偏差 D1–D15」，此处只列当前需要记住的：
+详细条目与处置结论见 [project.md](./project.md)「已知偏差 D1–D17」。阶段七收尾后的状态：
 
 | 编号 | 摘要 | 当前处置 |
 |---|---|---|
-| D1 | `page_size` 上限实现为 200，契约写 100 | 以 200 为准，阶段七在契约升版时同步 |
-| D2 | 列表响应无 `next`/`previous` | 有意偏离，以 `{count, results}` 为准 |
-| D3 | 额外提供手动 `lock` 动作 | 保留，前端"复制为新版本"仍为主路径 |
-| D4 | 删除 draft 版本会级联删六类数据 | 已知行为，删除前前端有确认提示 |
-| D5 | `settings.py` 数据库密码本地兜底 | 阶段七改为仅读环境变量 |
-| D6 | 幂等基于 LocMem，重启/多进程失效 | 课程演示可接受，阶段七记录说明 |
-| D7 | 契约 v1.1 与实现的其他细节差异 | 以契约 + 本表为准，逐条登记不隐藏 |
-| D8 | 导入对锁定版本返回 `DATA_VERSION_LOCKED`，阶段二普通写返回 `CONFLICT` | 按契约执行，阶段七统一 |
-| D9 | 契约允许 xlsx/csv，本期仅 CSV | `.xlsx` 返回 400 `UNSUPPORTED_FORMAT` |
-| D10 | `dry_run` 下 `imported+skipped=total` 不成立（`imported=0`、`skipped=invalid`） | 以 V67/V68 口径为准 |
-| D11 | 生成结果 `counts` 多返回 `qualifications`（契约示例未列） | 保留，属实际行数，阶段七契约升版时同步 |
-| D12 | 规则未保存时 GET 返回实时默认值且 `id=null`，不落库 | 有意设计，避免产生空记录 |
-| D13 | 规则参数错误码统一为 `TIER_LINE_INVALID` / `G1_NO_STUDENTS` | 以本实现为准，阶段七契约升版时同步 |
-| D14 | 已锁定版本允许新建运行（锁定只禁改基础数据） | 阶段五用户拍板；前端已移除阻断，仅保留提示 |
-| D15 | 进程内线程异步执行，仅单进程 `runserver` 有效 | 课程演示可接受，阶段七部署说明注明必须单进程 |
-| D16 | 结果域 `ordering` 采用白名单：考生 `student_no`/`total_score` 及负向，计划 `batch`/`high_school_name`/`remaining_quota` | 以本实现为准，契约升版时同步 |
-| D17 | 对比页按主键数字输入 `student_id`/`plan_id`（不提供考生编号搜索） | 阶段六用户确认口径，保留 |
+| D1 | `page_size` 上限实现为 200，契约原写 100 | 已回填契约 v1.2，以 200 为准 |
+| D2 | 列表响应无 `next`/`previous` | 已回填契约 v1.2，以 `{count, results}` 为准 |
+| D3 | 额外提供手动 `lock` 动作 | 保留，契约 §0.8 已补充 |
+| D4 | 删除 draft 版本会级联删六类数据 | 已修实现：视图按依赖顺序清子表后删版本（含测试）；契约 §2.1 已补 |
+| D5 | `settings.py` 数据库密码本地兜底 | **已关闭**：仅读环境变量 `DB_PASSWORD`，默认空串 |
+| D6 | 幂等基于 LocMem，重启/多进程失效 | 课程演示可接受，已在 README 与契约附录记录 |
+| D7 | 契约早期版本与实现的其他细节差异 | 已登记契约 §7.7 偏差附录，逐条不隐藏 |
+| D8 | 导入对锁定版本返回 `DATA_VERSION_LOCKED`，阶段二普通写返回 `CONFLICT` | 已登记契约附录，口径按实现 |
+| D9 | 契约允许 xlsx/csv，本期仅 CSV | 已登记契约附录；`.xlsx` 返回 400 `UNSUPPORTED_FORMAT` |
+| D10 | `dry_run` 下 `imported+skipped=total` 不成立 | 已登记契约附录，以 V67/V68 口径为准 |
+| D11 | 生成结果 `counts` 多返回 `qualifications` | 已回填契约 v1.2 示例 |
+| D12 | 规则未保存时 GET 返回实时默认值且 `id=null` | 已登记契约附录，属有意设计 |
+| D13 | 规则参数错误码统一为 `TIER_LINE_INVALID` / `G1_NO_STUDENTS` | 已回填契约 v1.2 |
+| D14 | 已锁定版本允许新建运行（锁定只禁改基础数据） | 已登记契约附录，按阶段五拍板执行 |
+| D15 | 进程内线程异步执行，仅单进程 `runserver` 有效 | 已在启动说明与 README 注明部署约束 |
+| D16 | 结果域 `ordering` 采用白名单 | 已回填契约 v1.2 |
+| D17 | 对比页按主键数字输入 `student_id`/`plan_id` | 已登记契约附录，按阶段六确认口径保留 |
 
 ---
 
-## 6. 下一步：阶段七开工检查清单
+## 6. 交付与维护清单
 
-1. 启动 MySQL 服务，`manage.py check` 通过。
-2. 读 [plan.md](./plan.md) 阶段七章节（允许改动 / 禁止改动 / V176–V185 验收表）。
-3. 读 [接口契约草案.md](./接口契约草案.md) 与 [project.md](./project.md)「已知偏差 D1–D17」，统一处理契约升版与遗留偏差（D1/D5/D6/D8/D11/D13/D16）。
-4. 准备演示脚本与全链路回归（阶段一~六接口 + 浏览器），确认临时脚本与临时数据全部清理。
-5. 按 goal 流程提交用户审核，审核通过才执行；需用户拍板的事项先问再写。
+1. 交付内容与启动方式见 [README.md](./README.md)；首次接手先读 README，再读本文件。
+2. 每次启动前设置 `DB_PASSWORD`（PowerShell：`$env:DB_PASSWORD = "..."`），否则数据库连接失败；`DJANGO_SECRET_KEY` 正式部署必须设置。
+3. 演示数据丢失或需要重置时，执行 `manage.py seed_demo_data`（幂等，固定 seed=20261201）。
+4. 修改代码后回归：`manage.py check` + `manage.py test`（254 项）+ `npm run build`。
+5. 投档执行必须单进程 `runserver`；不要用多 worker 部署。
+6. git 提交与推送由负责人执行；当前工作区改动尚未提交。
 
 ---
 
@@ -212,3 +235,4 @@
 | 2026-12-08 | v1.2 | 阶段四完成：新增 `simulation` app、四批数据生成、规则参数与梯度预览；35 项 simulation 测试 / 133 项全量 / HTTP 20-20 / V108 0.65s / 浏览器 V104–V106 通过；补充 D11–D13，下一步改为阶段五 |
 | 2026-12-08 | v1.3 | 阶段五完成：新增 `runs` app 与四批投档算法；72 项 runs 测试 / 205 项全量 / HTTP 44-44 / V141 2.3s / 浏览器 V138、V140 通过；补充 D14（锁定版本可新建运行）、D15（线程执行为单进程约束），下一步改为阶段六 |
 | 2026-12-10 | v1.4 | 阶段六完成：新增只读 `results` app（学生/计划/初中名额/统计/CSV 导出/运行对比）；45 项 results 测试 / 250 项全量 / HTTP 46-46 / 浏览器 V158–V161、V171、V172、对比页通过；V139 对账门禁复验通过；补充 D16、D17，下一步改为阶段七 |
+| 2026-12-10 | v1.5 | 阶段七完成：契约升 v1.2（回填 D1/D2/D4 + §7.7 附录）；`SECRET_KEY`/`DB_PASSWORD` 环境变量化；新增 `seed_demo_data` 命令与 3 项测试；修复 D4 级联删除；254 项测试 / `check` 0 issues / `npm run build` 成功 / 空库迁移成功 / HTTP 全链路通过；清理全部历史测试版本并重建 `v-demo-seed`；新建 `README.md`，临时脚本与日志已删除 |

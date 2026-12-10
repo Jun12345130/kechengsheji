@@ -533,6 +533,22 @@ class DataVersionDetailView(generics.RetrieveDestroyAPIView):
                 message='已锁定的数据版本不可删除',
                 status_code=409,
             )
+        # 子表按依赖顺序清理，避免 Plan/Choice 的 PROTECT 关系阻断级联删除（D4）。
+        from imports.models import ImportJob
+        from simulation.models import DataGeneration, RuleConfig
+
+        for model in (
+            Choice,
+            Qualification,
+            Student,
+            Plan,
+            HighSchool,
+            JuniorSchool,
+            RuleConfig,
+            DataGeneration,
+            ImportJob,
+        ):
+            model.objects.filter(data_version=instance).delete()
         instance.delete()
 
 

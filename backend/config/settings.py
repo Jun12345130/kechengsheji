@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     'imports',
     'simulation',
     'runs',
+    'results',
 ]
 
 MIDDLEWARE = [

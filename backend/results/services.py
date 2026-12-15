@@ -559,10 +559,59 @@ def build_stats(run):
 # --------------------------------------------------------------------- 运行对比
 
 
-def _admission_key(admission):
+def _plan_business_key(plan):
+    """计划的业务键：跨版本复制后主键会重建，只能用业务键对齐。"""
+    return (
+        plan.year,
+        plan.high_school.code,
+        plan.batch,
+        plan.category,
+        plan.junior_school.code if plan.junior_school_id else None,
+    )
+
+
+def _admission_business_key(admission):
     if admission is None:
         return ('not_admitted',)
-    return ('admitted', admission.batch, admission.high_school_id, admission.plan_id)
+    return ('admitted', admission.batch, admission.high_school.code, _plan_business_key(admission.plan))
+
+
+def _align_student(run, student):
+    """把基准版本的考生映射到对比运行所在的版本（按考生号）。"""
+    if run.data_version_id == student.data_version_id:
+        return student
+    return Student.objects.filter(
+        data_version=run.data_version, student_no=student.student_no
+    ).first()
+
+
+def _align_plan(run, plan):
+    """把基准版本的招生计划映射到对比运行所在的版本（按业务键）。
+
+    返回 (plan, warning)；业务键重复时取 id 最小者并给出 warning。
+    """
+    if run.data_version_id == plan.data_version_id:
+        return plan, None
+    candidates = Plan.objects.filter(
+        data_version=run.data_version,
+        year=plan.year,
+        high_school__code=plan.high_school.code,
+        batch=plan.batch,
+        category=plan.category,
+    ).select_related('high_school', 'junior_school')
+    if plan.junior_school_id:
+        candidates = candidates.filter(junior_school__code=plan.junior_school.code)
+    else:
+        candidates = candidates.filter(junior_school__isnull=True)
+    rows = list(candidates.order_by('id')[:2])
+    if not rows:
+        return None, None
+    warning = None
+    if len(rows) > 1:
+        warning = (
+            f'对比版本中存在 {len(rows)} 条业务键相同的招生计划，已取 id 最小的一条（#{rows[0].id}）'
+        )
+    return rows[0], warning
 
 
 def _student_diff(base_run, other_run, student_id):
@@ -573,47 +622,86 @@ def _student_diff(base_run, other_run, student_id):
     )
     if student is None:
         raise ApiError(code='NOT_FOUND', message='考生不存在', status_code=404)
+    other_student = _align_student(other_run, student)
+    if other_student is None:
+        raise ApiError(
+            code='RUN_NOT_COMPARABLE',
+            message='对比运行的数据版本中缺少该考生，无法对齐',
+            status_code=409,
+            detail={'student_no': student.student_no},
+        )
+
     base_admission = (
         AdmissionResult.objects.filter(run=base_run, student=student)
-        .select_related('high_school')
+        .select_related('high_school', 'plan__high_school', 'plan__junior_school')
         .first()
     )
     other_admission = (
-        AdmissionResult.objects.filter(run=other_run, student=student)
-        .select_related('high_school')
+        AdmissionResult.objects.filter(run=other_run, student=other_student)
+        .select_related('high_school', 'plan__high_school', 'plan__junior_school')
         .first()
     )
-    choices = list(Choice.objects.filter(student=student).order_by('batch', 'order_no'))
-    choice_ids = [choice.id for choice in choices]
+
+    base_choices = {
+        (choice.batch, choice.order_no): choice
+        for choice in Choice.objects.filter(student=student).select_related('high_school')
+    }
+    other_choices = {
+        (choice.batch, choice.order_no): choice
+        for choice in Choice.objects.filter(student=other_student).select_related('high_school')
+    }
     base_outcomes = {
         row.choice_id: row
-        for row in ChoiceOutcome.objects.filter(run=base_run, choice_id__in=choice_ids)
+        for row in ChoiceOutcome.objects.filter(
+            run=base_run, choice_id__in=[item.id for item in base_choices.values()]
+        )
     }
     other_outcomes = {
         row.choice_id: row
-        for row in ChoiceOutcome.objects.filter(run=other_run, choice_id__in=choice_ids)
+        for row in ChoiceOutcome.objects.filter(
+            run=other_run, choice_id__in=[item.id for item in other_choices.values()]
+        )
     }
+
     choice_diff = []
-    for choice in choices:
-        base_outcome = base_outcomes.get(choice.id)
-        other_outcome = other_outcomes.get(choice.id)
+    for key in sorted(set(base_choices) | set(other_choices)):
+        base_choice = base_choices.get(key)
+        other_choice = other_choices.get(key)
+        base_outcome = base_outcomes.get(base_choice.id) if base_choice else None
+        other_outcome = other_outcomes.get(other_choice.id) if other_choice else None
         choice_diff.append(
             {
-                'batch': choice.batch,
-                'order_no': choice.order_no,
+                'batch': key[0],
+                'order_no': key[1],
                 'base_status': base_outcome.status if base_outcome else 'not_reached',
                 'other_status': other_outcome.status if other_outcome else 'not_reached',
                 'base_reason_code': (base_outcome.reason_code or None) if base_outcome else None,
                 'other_reason_code': (other_outcome.reason_code or None) if other_outcome else None,
+                'base_choice_present': base_choice is not None,
+                'other_choice_present': other_choice is not None,
+                'base_high_school_name': base_choice.high_school.name if base_choice else None,
+                'other_high_school_name': other_choice.high_school.name if other_choice else None,
             }
         )
+
+    choice_changed = any(
+        item['base_status'] != item['other_status']
+        or item['base_reason_code'] != item['other_reason_code']
+        or item['base_high_school_name'] != item['other_high_school_name']
+        for item in choice_diff
+    )
     return {
         'base_run_id': base_run.id,
         'other_run_id': other_run.id,
+        'base_data_version_id': base_run.data_version_id,
+        'other_data_version_id': other_run.data_version_id,
         'student_id': student.id,
+        'other_student_id': other_student.id,
+        'student_no': student.student_no,
         'base': _admission_summary(base_admission),
         'other': _admission_summary(other_admission),
-        'changed': _admission_key(base_admission) != _admission_key(other_admission),
+        'changed': _admission_business_key(base_admission) != _admission_business_key(other_admission)
+        or choice_changed,
         'choice_diff': choice_diff,
     }
 
@@ -633,28 +721,48 @@ def _plan_metrics(run, plan):
 def _plan_diff(base_run, other_run, plan_id):
     plan = (
         Plan.objects.filter(data_version=base_run.data_version, pk=plan_id)
-        .select_related('high_school')
+        .select_related('high_school', 'junior_school')
         .first()
     )
     if plan is None:
         raise ApiError(code='NOT_FOUND', message='计划不存在', status_code=404)
+    other_plan, warning = _align_plan(other_run, plan)
+    if other_plan is None:
+        raise ApiError(
+            code='RUN_NOT_COMPARABLE',
+            message='对比运行的数据版本中缺少对应的招生计划，无法对齐',
+            status_code=409,
+            detail={'plan_business_key': list(_plan_business_key(plan))},
+        )
     base_metrics = _plan_metrics(base_run, plan)
-    other_metrics = _plan_metrics(other_run, plan)
+    other_metrics = _plan_metrics(other_run, other_plan)
+    year, high_school_code, batch, category, junior_school_code = _plan_business_key(plan)
     return {
         'base_run_id': base_run.id,
         'other_run_id': other_run.id,
+        'base_data_version_id': base_run.data_version_id,
+        'other_data_version_id': other_run.data_version_id,
         'plan_id': plan.id,
+        'other_plan_id': other_plan.id,
+        'plan_business_key': {
+            'year': year,
+            'high_school_code': high_school_code,
+            'batch': batch,
+            'category': category,
+            'junior_school_code': junior_school_code,
+        },
         'base': base_metrics,
         'other': other_metrics,
         'changed': base_metrics != other_metrics,
+        'warnings': [warning] if warning else [],
     }
 
 
 def build_diff(base_run, other_run, params):
-    if base_run.data_version_id != other_run.data_version_id:
+    if not base_run.data_version.same_lineage(other_run.data_version):
         raise ApiError(
             code='RUN_NOT_COMPARABLE',
-            message='两次运行的数据版本不同，无法对比',
+            message='两次运行的数据版本无血缘关系，无法对比',
             status_code=409,
             detail={
                 'base_data_version_id': base_run.data_version_id,

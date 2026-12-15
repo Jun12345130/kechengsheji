@@ -22,6 +22,24 @@ class DataVersion(models.Model):
     seed = models.BigIntegerField('随机种子', null=True, blank=True)
     status = models.CharField('状态', max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     remark = models.CharField('备注', max_length=200, null=True, blank=True)
+    # 血缘：原始版本的 lineage_root 为空；复制出的派生版本指向血缘根版本。
+    lineage_root = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='lineage_members',
+        verbose_name='血缘根版本',
+        db_index=True,
+    )
+    source_version = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='derived_versions',
+        verbose_name='来源版本',
+    )
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
 
     class Meta:
@@ -31,6 +49,21 @@ class DataVersion(models.Model):
 
     def __str__(self):
         return self.version_no
+
+    @property
+    def lineage_id(self):
+        """同源链标识：血缘根版本的 id；原始版本取自身 id。"""
+        return self.lineage_root_id or self.id
+
+    @property
+    def is_derived(self):
+        """是否由其他版本复制而来（派生版本只允许改志愿与规则参数）。"""
+        return self.source_version_id is not None
+
+    def same_lineage(self, other):
+        if other is None:
+            return False
+        return self.lineage_id == other.lineage_id
 
     @property
     def student_count(self):

@@ -22,7 +22,7 @@ const app = useAppStore()
 const meta = useMetaStore()
 const session = useSessionStore()
 
-const initialFilters = { ordering: config.defaultOrdering }
+const initialFilters = { ordering: config.defaultOrdering, data_version_id: app.currentDataVersionId || '' }
 config.filters.forEach((field) => {
   initialFilters[field.prop] = field.type === 'number' ? null : ''
 })
@@ -120,9 +120,11 @@ watch(
 
 watch(
   () => app.currentDataVersionId,
-  () => {
+  (versionId) => {
+    // 列表必须跟随顶部所选版本，否则后端会回退到“最新版本”（跨版本串数据）。
+    filters.data_version_id = versionId || ''
     loadOptionsSafe()
-    load()
+    load({ resetPage: true })
   },
 )
 
@@ -250,8 +252,8 @@ async function submitForm() {
     return
   }
 
-  if (entity === 'plans' && !app.currentDataVersionId) {
-    ElMessage.warning('请先在顶部选择数据版本，再新增招生计划')
+  if (!app.currentDataVersionId) {
+    ElMessage.warning(`请先在顶部选择数据版本，再保存${config.title}`)
     dialog.saving = false
     return
   }
@@ -265,7 +267,8 @@ async function submitForm() {
     payload[field.prop] = value
   })
 
-  if (entity === 'plans') payload.data_version_id = app.currentDataVersionId
+  // 六类基础数据的写入都必须显式带上所选版本，否则后端会落到“最新版本”。
+  payload.data_version_id = app.currentDataVersionId
 
   fieldErrors.value = {}
   try {
@@ -334,8 +337,8 @@ async function handleDelete(row) {
       class="card-block"
     />
     <el-alert
-      v-if="entity === 'plans' && !app.currentDataVersionId"
-      title="尚未选择数据版本：新增招生计划前，请先在顶部选择数据版本。"
+      v-if="!app.currentDataVersionId"
+      title="尚未选择数据版本：列表与新增/保存都按所选版本进行，请先在顶部选择数据版本。"
       type="info"
       :closable="false"
       show-icon

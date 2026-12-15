@@ -272,6 +272,7 @@ function executeErrorMessage(err) {
     RUN_FINISHED: '运行已结束，不能继续执行（RUN_FINISHED）',
     BATCH_ALREADY_COMPLETED: '该批次已完成，不能重复执行（BATCH_ALREADY_COMPLETED）',
     DATA_VERSION_LOCKED: '数据版本已锁定（DATA_VERSION_LOCKED）',
+    DERIVED_VERSION_READ_ONLY: '派生版本仅允许修改志愿与规则参数（DERIVED_VERSION_READ_ONLY）',
   }
   return map[err?.code] || null
 }

@@ -122,6 +122,16 @@ class ImportCreateView(IdempotencyMixin, APIView):
                 message='当前数据版本已锁定，不可导入',
                 status_code=409,
             )
+        if version.is_derived:
+            raise ApiError(
+                code='DERIVED_VERSION_READ_ONLY',
+                message='派生版本仅允许修改志愿与规则参数，不支持批量导入基础数据',
+                status_code=409,
+                detail={
+                    'data_version_id': version.id,
+                    'source_version_id': version.source_version_id,
+                },
+            )
 
         dry_run = _parse_dry_run(request.data.get('dry_run'))
         job = run_import(version, entity, upload, dry_run, request.user)

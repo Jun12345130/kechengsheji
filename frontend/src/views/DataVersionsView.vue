@@ -118,7 +118,7 @@ async function useAsCurrent(row) {
   <div class="page">
     <div class="page-title">
       <h2>数据版本</h2>
-      <span class="sub">运行开始后版本会锁定；锁定后只能复制为新版本继续编辑</span>
+      <span class="sub">运行开始后版本会锁定；锁定后只能复制为新版本继续编辑（派生版本仅允许改志愿与规则参数，用于调整前后对比）</span>
     </div>
 
     <div class="card-block">
@@ -151,6 +151,15 @@ async function useAsCurrent(row) {
           <template #default="{ row }"><EnumTag group="data_version_status" :value="row.status" /></template>
         </el-table-column>
         <el-table-column prop="student_count" label="考生数" width="90" />
+        <el-table-column label="来源" min-width="160">
+          <template #default="{ row }">
+            <template v-if="row.is_derived">
+              <el-tag type="warning" size="small" effect="plain" style="margin-right: 6px">派生</el-tag>
+              <span>{{ row.source_version_no }}</span>
+            </template>
+            <span v-else class="muted">原始版本</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="high_school_count" label="高中数" width="90" />
         <el-table-column prop="junior_school_count" label="初中数" width="90" />
         <el-table-column label="创建时间" min-width="160">
@@ -164,9 +173,19 @@ async function useAsCurrent(row) {
             <el-button link type="primary" size="small" :disabled="row.id === app.currentDataVersionId" @click="useAsCurrent(row)">
               设为当前
             </el-button>
-            <el-tooltip :disabled="session.isOperator" content="只读账号无写权限" placement="top">
+            <el-tooltip
+              :disabled="session.isOperator && row.status === 'locked'"
+              :content="row.status === 'locked' ? '只读账号无写权限' : '只有已锁定的版本可以复制'"
+              placement="top"
+            >
               <span>
-                <el-button link type="warning" size="small" :disabled="!session.isOperator" @click="openClone(row)">
+                <el-button
+                  link
+                  type="warning"
+                  size="small"
+                  :disabled="!session.isOperator || row.status !== 'locked'"
+                  @click="openClone(row)"
+                >
                   复制为新版本
                 </el-button>
               </span>
@@ -217,7 +236,7 @@ async function useAsCurrent(row) {
     <el-dialog v-model="cloneDialog.visible" title="复制为新数据版本" width="480px" :close-on-click-modal="false">
       <el-alert
         v-if="cloneDialog.source"
-        :title="`将基于 ${cloneDialog.source.version_no} 复制全部基础数据，生成一个新的草稿版本。原版本不会被解锁。`"
+        :title="`将基于 ${cloneDialog.source.version_no} 复制全部基础数据，生成一个新的草稿版本。原版本不会被解锁。派生版本只允许修改志愿与规则参数，高中、初中、考生、招生计划、自主招生资格均为只读。`"
         type="info"
         :closable="false"
         show-icon

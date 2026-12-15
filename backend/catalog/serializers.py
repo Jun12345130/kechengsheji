@@ -39,6 +39,11 @@ class DataVersionSerializer(serializers.ModelSerializer):
     high_school_count = serializers.IntegerField(read_only=True)
     junior_school_count = serializers.IntegerField(read_only=True)
     plan_count = serializers.IntegerField(read_only=True)
+    source_version_id = serializers.IntegerField(read_only=True)
+    lineage_root_id = serializers.IntegerField(read_only=True)
+    is_derived = serializers.BooleanField(read_only=True)
+    source_version_no = serializers.SerializerMethodField()
+    lineage_root_no = serializers.SerializerMethodField()
 
     class Meta:
         model = DataVersion
@@ -49,6 +54,11 @@ class DataVersionSerializer(serializers.ModelSerializer):
             'seed',
             'status',
             'remark',
+            'source_version_id',
+            'source_version_no',
+            'lineage_root_id',
+            'lineage_root_no',
+            'is_derived',
             'created_at',
             'student_count',
             'high_school_count',
@@ -56,6 +66,12 @@ class DataVersionSerializer(serializers.ModelSerializer):
             'plan_count',
         ]
         read_only_fields = ['version_no', 'status', 'created_at']
+
+    def get_source_version_no(self, obj):
+        return obj.source_version.version_no if obj.source_version_id else None
+
+    def get_lineage_root_no(self, obj):
+        return obj.lineage_root.version_no if obj.lineage_root_id else None
 
 
 class HighSchoolSerializer(VersionScopedSerializer):
@@ -162,9 +178,12 @@ class QualificationSerializer(VersionScopedSerializer):
     student_id = serializers.PrimaryKeyRelatedField(
         source='student', queryset=Student.objects.all(), label='考生'
     )
+    student_no = serializers.CharField(source='student.student_no', read_only=True)
+    student_name = serializers.CharField(source='student.name', read_only=True)
     high_school_id = serializers.PrimaryKeyRelatedField(
         source='high_school', queryset=HighSchool.objects.all(), label='高中'
     )
+    high_school_name = serializers.CharField(source='high_school.name', read_only=True)
 
     class Meta:
         model = Qualification
@@ -172,7 +191,10 @@ class QualificationSerializer(VersionScopedSerializer):
             'id',
             'data_version_id',
             'student_id',
+            'student_no',
+            'student_name',
             'high_school_id',
+            'high_school_name',
             'status',
             'exam_rank',
             'remark',
@@ -197,9 +219,12 @@ class ChoiceSerializer(VersionScopedSerializer):
     student_id = serializers.PrimaryKeyRelatedField(
         source='student', queryset=Student.objects.all(), label='考生'
     )
+    student_no = serializers.CharField(source='student.student_no', read_only=True)
+    student_name = serializers.CharField(source='student.name', read_only=True)
     high_school_id = serializers.PrimaryKeyRelatedField(
         source='high_school', queryset=HighSchool.objects.all(), label='高中'
     )
+    high_school_name = serializers.CharField(source='high_school.name', read_only=True)
     plan_id = serializers.PrimaryKeyRelatedField(
         source='plan', queryset=Plan.objects.all(), label='招生计划'
     )
@@ -210,9 +235,12 @@ class ChoiceSerializer(VersionScopedSerializer):
             'id',
             'data_version_id',
             'student_id',
+            'student_no',
+            'student_name',
             'batch',
             'order_no',
             'high_school_id',
+            'high_school_name',
             'plan_id',
         ]
         validators = []

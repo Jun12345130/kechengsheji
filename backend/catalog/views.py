@@ -124,6 +124,25 @@ def write_version(request):
     return version
 
 
+# 派生版本（由其他版本复制而来）只允许修改志愿与规则参数，其余基础数据只读。
+DERIVED_WRITE_ALLOWED_MODELS = (Choice,)
+
+
+def ensure_model_writable(version, model, action='修改'):
+    """派生版本的写白名单校验：不在白名单内的模型一律 409。"""
+    if version.is_derived and model not in DERIVED_WRITE_ALLOWED_MODELS:
+        raise ApiError(
+            code='DERIVED_VERSION_READ_ONLY',
+            message='派生版本仅允许修改志愿与规则参数，其余基础数据只读',
+            status_code=409,
+            detail={
+                'data_version_id': version.id,
+                'source_version_id': version.source_version_id,
+                'action': action,
+            },
+        )
+
+
 class MetaEnumsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -200,7 +219,9 @@ class BaseListCreateView(IdempotencyMixin, generics.ListCreateAPIView):
 
     def resolve_write_version(self):
         if not hasattr(self, '_write_version'):
-            self._write_version = write_version(self.request)
+            version = write_version(self.request)
+            ensure_model_writable(version, self.model, '写入')
+            self._write_version = version
         return self._write_version
 
     def get_serializer_context(self):
@@ -237,6 +258,7 @@ class BaseDetailView(IdempotencyMixin, generics.RetrieveUpdateDestroyAPIView):
                 message='当前数据版本已锁定，不可修改',
                 status_code=409,
             )
+        ensure_model_writable(serializer.instance.data_version, self.model, '修改')
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -246,6 +268,7 @@ class BaseDetailView(IdempotencyMixin, generics.RetrieveUpdateDestroyAPIView):
                 message='当前数据版本已锁定，不可删除',
                 status_code=409,
             )
+        ensure_model_writable(instance.data_version, self.model, '删除')
         instance.delete()
 
 
@@ -341,6 +364,7 @@ class PlanDetailView(BaseDetailView):
 class QualificationListView(BaseListCreateView):
     model = Qualification
     serializer_class = QualificationSerializer
+    select_related = ('student', 'high_school')
     ordering_fields = ('id', 'exam_rank', '-exam_rank')
     default_ordering = 'exam_rank'
 
@@ -360,11 +384,13 @@ class QualificationListView(BaseListCreateView):
 class QualificationDetailView(BaseDetailView):
     model = Qualification
     serializer_class = QualificationSerializer
+    select_related = ('student', 'high_school')
 
 
 class ChoiceListView(BaseListCreateView):
     model = Choice
     serializer_class = ChoiceSerializer
+    select_related = ('student', 'high_school', 'plan')
     ordering_fields = ('id', 'batch', 'order_no')
     default_ordering = 'id'
 
@@ -381,6 +407,7 @@ class ChoiceListView(BaseListCreateView):
 class ChoiceDetailView(BaseDetailView):
     model = Choice
     serializer_class = ChoiceSerializer
+    select_related = ('student', 'high_school', 'plan')
 
 
 class ChoiceBulkView(IdempotencyMixin, APIView):
@@ -638,6 +665,21 @@ def _copy_basic_data(source, target):
             plan=plan_map[item.plan_id],
         )
 
+    # 规则参数快照必须一起复制，否则派生版本跑运行会退回默认规则（阶段八 S3）。
+    from simulation.models import RuleConfig
+
+    source_rules = RuleConfig.objects.filter(data_version=source).first()
+    if source_rules is not None:
+        RuleConfig.objects.create(
+            data_version=target,
+            city_control_line=source_rules.city_control_line,
+            g1_mode=source_rules.g1_mode,
+            first_tier_line=source_rules.first_tier_line,
+            g1_rank=source_rules.g1_rank,
+            student_count=source_rules.student_count,
+            tier_gap=source_rules.tier_gap,
+        )
+
 
 class DataVersionCloneView(IdempotencyMixin, APIView):
     permission_classes = [IsAuthenticated, IsOperator]
@@ -670,6 +712,8 @@ class DataVersionCloneView(IdempotencyMixin, APIView):
                 seed=source.seed,
                 status=DataVersion.STATUS_DRAFT,
                 remark=remark,
+                source_version=source,
+                lineage_root=source.lineage_root or source,
             )
             _copy_basic_data(source, target)
 

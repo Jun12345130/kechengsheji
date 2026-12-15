@@ -70,6 +70,15 @@ const locked = computed(() => app.currentDataVersion?.status === 'locked')
       />
     </el-select>
     <EnumTag v-if="app.currentDataVersion" group="data_version_status" :value="app.currentDataVersion.status" />
+    <el-tooltip
+      v-if="app.currentDataVersion?.is_derived"
+      content="派生版本仅允许修改志愿与规则参数；高中、初中、考生、招生计划、自主招生资格只读。"
+      placement="top"
+    >
+      <el-tag type="warning" effect="plain" size="small">
+        派生自 {{ app.currentDataVersion.source_version_no }}
+      </el-tag>
+    </el-tooltip>
     <el-tag v-if="locked" type="warning" effect="plain" size="small">已锁定，只读</el-tag>
     <router-link to="/data-versions" class="nowrap">管理版本</router-link>
   </div>

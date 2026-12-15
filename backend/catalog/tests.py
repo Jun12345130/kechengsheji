@@ -534,6 +534,21 @@ class QualificationApiTests(CatalogApiTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('high_school_id', response.json()['field_errors'])
 
+    def test_list_includes_display_names(self):
+        student = self.make_student(student_no='S400')
+        high_school = self.make_high_school(name='高中B')
+        Qualification.objects.create(
+            data_version=self.version, student=student, high_school=high_school, exam_rank=1,
+        )
+        response = self.client.get(
+            '/api/qualifications/', {'data_version_id': self.version.id}
+        )
+        self.assertEqual(response.status_code, 200)
+        row = response.json()['results'][0]
+        self.assertEqual(row['student_no'], 'S400')
+        self.assertEqual(row['student_name'], '张三')
+        self.assertEqual(row['high_school_name'], '高中B')
+
 
 class ChoiceApiTests(CatalogApiTestBase):
     def setUp(self):
@@ -553,6 +568,18 @@ class ChoiceApiTests(CatalogApiTestBase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()['high_school_id'], self.high_a.id)
         self.assertEqual(response.json()['plan_id'], self.plan_a.id)
+
+    def test_list_includes_display_names(self):
+        Choice.objects.create(
+            data_version=self.version, student=self.student, batch=3, order_no=1,
+            high_school=self.high_a, plan=self.plan_a,
+        )
+        response = self.client.get('/api/choices/', {'data_version_id': self.version.id})
+        self.assertEqual(response.status_code, 200)
+        row = response.json()['results'][0]
+        self.assertEqual(row['student_no'], 'S300')
+        self.assertEqual(row['student_name'], '张三')
+        self.assertEqual(row['high_school_name'], '高中A')
 
     def test_duplicate_order_no(self):
         payload = {'student_id': self.student.id, 'batch': 3, 'order_no': 1,

@@ -173,7 +173,7 @@ export const entityConfigs = {
       { value: 'id', label: 'ID 升序' },
     ],
     filters: [
-      { prop: 'keyword', label: '关键字', type: 'input', placeholder: '备注等' },
+      { prop: 'keyword', label: '关键字', type: 'input', placeholder: '考生编号、姓名或备注' },
       { prop: 'high_school_id', label: '高中', type: 'select', optionSource: 'high_schools' },
       {
         prop: 'status',
@@ -187,8 +187,9 @@ export const entityConfigs = {
     ],
     columns: [
       { prop: 'id', label: 'ID', width: 80 },
-      { prop: 'student_id', label: '考生 ID', width: 100 },
-      { prop: 'high_school_id', label: '高中 ID', width: 100 },
+      { prop: 'student_no', label: '考生编号', minWidth: 120 },
+      { prop: 'student_name', label: '考生姓名', minWidth: 100 },
+      { prop: 'high_school_name', label: '高中', minWidth: 150 },
       {
         prop: 'status',
         label: '资格状态',
@@ -232,10 +233,11 @@ export const entityConfigs = {
     ],
     columns: [
       { prop: 'id', label: 'ID', width: 80 },
-      { prop: 'student_id', label: '考生 ID', width: 100 },
+      { prop: 'student_no', label: '考生编号', minWidth: 120 },
+      { prop: 'student_name', label: '考生姓名', minWidth: 100 },
       { prop: 'batch', label: '批次', type: 'batch', width: 100 },
       { prop: 'order_no', label: '志愿序号', width: 100 },
-      { prop: 'high_school_id', label: '高中 ID', width: 100 },
+      { prop: 'high_school_name', label: '高中', minWidth: 150 },
       { prop: 'plan_id', label: '计划 ID', width: 100 },
     ],
     fields: [

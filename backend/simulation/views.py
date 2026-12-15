@@ -150,6 +150,16 @@ class DataGenerationCreateView(IdempotencyMixin, APIView):
                 message='当前数据版本已锁定，不可生成数据',
                 status_code=409,
             )
+        if version.is_derived:
+            raise ApiError(
+                code='DERIVED_VERSION_READ_ONLY',
+                message='派生版本仅允许修改志愿与规则参数，不可重新生成基础数据',
+                status_code=409,
+                detail={
+                    'data_version_id': version.id,
+                    'source_version_id': version.source_version_id,
+                },
+            )
 
         generation = generate_data(
             version,

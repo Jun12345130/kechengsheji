@@ -1,7 +1,17 @@
+# ============================================================
+# 局部虚拟依赖目录（任何层级均不入库，禁止推送到云端仓库）
+#   后端：backend/.venv/         Python 虚拟环境（官方默认命名 .venv）
+#   前端：frontend/node_modules/  npm 依赖目录（官方固定命名，不可改名）
+# 这两个目录只在本机由组员自行创建/安装，云端仓库中永远不包含。
+# ============================================================
+.venv/
+node_modules/
+
 # Python 虚拟环境与缓存
-backend/.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
 
 # 本地数据库
 backend/db.sqlite3
@@ -15,6 +25,5 @@ frontend/.env
 frontend/.env.*
 
 # 前端依赖与构建产物
-frontend/node_modules/
 frontend/dist/
 frontend/.vite/

@@ -18,8 +18,8 @@
 |---|---|
 | 代码 | `backend/`（Django + DRF）、`frontend/`（Vue 3 + Vite） |
 | 数据库 | MySQL `gz_admission`，全部迁移可从零重建 |
-| 文档 | `README.md`、`project.md`、`plan.md`、`progress.md`、`接口契约草案.md`（v1.9）、`项目启动说明.txt`、`滑档案例答辩卡片.txt` |
-| 演示 | 三个账号（admin/operator/viewer，仅用户名与角色）、一份可复现的演示数据版本 `v-demo-seed`（运行记录由演示流程现场生成）、一套同源滑档案例数据 `vcase-before` / `vcase-after`（由 `seed_case_data` 生成） |
+| 文档 | `README.md`、`project.md`、`plan.md`、`progress.md`、`接口契约草案.md`（v2.0）、`项目启动说明.txt`、`滑档案例答辩卡片.txt` |
+| 演示 | 五角色账号（admin / data_admin / rule_manager / run_manager / viewer，仅用户名与角色，由 `manage.py setup_roles` 创建/同步）、一份可复现的演示数据版本 `v-demo-seed`（运行记录由演示流程现场生成）、一套同源滑档案例数据 `vcase-before` / `vcase-after`（由 `seed_case_data` 生成） |
 | 验收 | 阶段一~八验收清单全部通过，证据为真实命令输出或浏览器可见状态 |
 
 ---
@@ -36,12 +36,16 @@
 | 六 | 结果查询、统计、CSV 导出、两次运行对比 | V146–V175 | 已完成（2026-12-10） |
 | 七 | 收尾：契约升版、部署与 DEBUG、全量回归、交付 | V176–V185 | 已完成（2026-12-10） |
 | 八 | 同源派生版本跨版本对比 + 滑档案例数据（任务书四·2·必做(5)） | V186–V202 | 已完成（2026-12-15） |
+| 九 | 五角色权限与审批流程（冻结/解冻、规则审批、成绩审计、版本治理） | V203–V208 | 已完成（2026-12-21） |
+| 十 | 界面最小权限、运行清理、viewer 脱敏、admin 后台只读约束 | V209–V214 | 已完成（2026-12-21） |
 
 跨阶段通用要求见第 10 节。
 
 ---
 
 ## 2. 阶段一：认证与权限（已完成，V1–V28）
+
+> 注：本节“operator / viewer 两种角色”为阶段一当时口径；角色体系已于阶段九升级为五角色（见 §9.1），最终权限以契约 §6 为准。
 
 **目标**：前后端可登录，接口区分 operator/viewer，错误体统一。
 
@@ -388,15 +392,39 @@
 | V201 | 招生计划年份口径收敛 | 招生计划页不再提供「年份」筛选与「招生年份」输入（保存时自动带入数据版本年份）；后端校验计划 `year` 必须等于所属版本 `year`，不一致返回 400 `VALIDATION_ERROR`（`field_errors.year`），CSV 导入对应行为 `YEAR_MISMATCH`；契约升 v1.8 |
 | V202 | 界面去主键化（业务键展示） | 高中/初中/招生计划/自主招生资格/志愿列表去掉 `ID` 列（改用 `code` / `student_no` / 计划业务键）；志愿页「计划」列可点击跳招生计划页并按业务键唯一筛出该行；后端补 `Choice` 只读展示字段、计划业务键同版本查重、计划下拉 `label`、统计补 `junior_school_name`；契约升 v1.9 |
 
-**交付物**：血缘模型与迁移、写白名单、同源对比与业务键对齐、`seed_case_data` 命令、`滑档案例答辩卡片.txt`、契约 v1.9、新增测试三个模块。
+**交付物**：血缘模型与迁移、写白名单、同源对比与业务键对齐、`seed_case_data` 命令、`滑档案例答辩卡片.txt`、契约 v2.0、新增测试三个模块。
 
 > 完成情况（2026-12-15，维护补丁 V200 / V201 / V202 于 2026-12-21）：V186–V202 通过。`DataVersion` 增 `lineage_root`/`source_version`（迁移 `catalog.0002`）；`catalog/views.py` 新增 `ensure_model_writable` 白名单；`_copy_basic_data` 补复制 `RuleConfig`；`results/services.py` 以 `same_lineage` 替代同版本校验并按业务键对齐；`seed_case_data` 生成 `vcase-before`/`vcase-after`（调整前 9 人录取、调整后仅 A002 顶替 A001）；新增 `catalog/tests_derived.py`、`catalog/tests_case.py`、`results/tests_cross_version.py` 共 27 项测试，全量 281 项通过；临时端到端脚本跑通后已删除；未执行 git 提交。收尾补 `VersionBar.vue` 派生版本“派生自 xxx + 只读范围”提示，并用 DRF 客户端对真实库只读复验（A001/A002 变化、A003 与计划 CH01 第三批无差异、非同源 409 `RUN_NOT_COMPARABLE`、同版本对比 200），复跑 `check`/281 项测试/`npm run build` 全部通过。V196–V197 进一步把对比页“手填考生/计划主键”改为按编号/姓名下拉选择（接口仍按主键传参，D17 标记已修复），`npm run build` 复跑通过。V198 给志愿与自主招生资格列表补只读展示字段（`student_no`/`student_name`/`high_school_name`）并在前端用名称列替换外键 ID 列，283 项测试与构建同轮复跑通过。V199 修复基础数据列表与写入不跟随所选版本（`BaseDataView` 未传 `data_version_id`、后端回退最新版本 → 顶栏 `vcase-before` 却显示 `vcase-after` 数据）：列表随版本切换重载、六类写入统一带版本，`npm run build` 通过，契约升 v1.6 并登记 `project.md` D21。
 
 ---
 
+## 9.1 阶段九：五角色权限与审批流程（V203–V208，已完成 2026-12-21）
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V203 | 权限体系 | 五角色组（admin / data_admin / rule_manager / run_manager / viewer）；`IsOperator` 仅保留为投档写权限的兼容别名 |
+| V204 | 数据冻结 | 冻结 → 数据管理员申请解冻 → 超级管理员审批的闭环；冻结期间基础数据/导入/生成返回 409 `DATA_FROZEN`，运行开始自动锁定并冻结版本 |
+| V205 | 规则审批 | 规则管理员保存只写待审批值，审批前沿用已生效规则；存在待审批规则时创建运行返回 409 `RULE_PENDING_APPROVAL`；所有提交/审批/驳回/直接保存写入规则日志 |
+| V206 | 成绩审计 | 修改总分/同分序号/公办资格与删除考生必须填写原因；页面修改与 CSV 导入均写入“考生修改记录”，记录不可删改 |
+| V207 | 版本治理 | 锁定/删除仅超级管理员；数据管理员可新建/复制草稿、冻结、申请解冻；规则管理员只拿到精简版本列表 |
+| V208 | 全量回归 | 当时全量 302 项测试全部通过；`manage.py check` 0 issues；`npm run build` 成功；五账号真实 HTTP 冒烟通过 |
+
+## 9.2 阶段十：界面最小权限 + 运行清理 + viewer 脱敏 + admin 约束（V209–V214，已完成 2026-12-21）
+
+| # | 步骤 | 期望 |
+|---|---|---|
+| V209 | 界面最小权限 | 预检/执行/取消、基础数据新增/编辑/删除、数据导入上传、数据生成表单、规则编辑表单在无权限角色下不渲染；运行列表「新建运行」仅 `run_manager`/`admin`，删除入口仅 `admin` |
+| V210 | 运行清理 | 新增 `runs.RunDeletionLog`（迁移 `runs/0002`）与 `DELETE /api/runs/{id}/`（仅 `admin`，仅终态）、`GET /api/runs/deletion-logs/`（仅 `admin`）；RunsView 增加终态运行删除入口与“运行删除记录”表 |
+| V211 | viewer 脱敏 | 新增 `core/masking.py`；考生/资格/志愿/修改历史/运行事件/结果列表详情/计划/对比/学生 CSV 导出对 viewer 统一脱敏 |
+| V212 | admin 约束 | 结果接口强制对账门禁（`409 RECONCILIATION_NOT_PASSED`）；Django Admin 业务模型只读（`catalog` / `simulation` / `runs` / `imports`），账号与角色组保持可管理；对账门禁与删除操作均留痕 |
+| V213 | 文档同步 | `五角色权限与审批流程说明.md` 增补 3.6–3.8、接口速查与验证记录；契约回填五角色并升 v2.0（§6 五角色/权限矩阵、§2.20 新对象与错误码、各接口权限） |
+| V214 | 全量回归 | 阶段十当时 316 项测试全部通过（合入 V200–V202 后全量为 322 项）；`manage.py check` 0 issues；`npm run build` 成功；五账号真实 HTTP 冒烟通过 |
+
+---
+
 ## 10. 跨阶段通用要求（每个阶段都必须满足）
 
-1. **权限**：GET 对 viewer 放行；写操作仅 operator；匿名 401。
+1. **权限**：匿名 401；角色权限按 v2.0 五角色矩阵（`admin` / `data_admin` / `rule_manager` / `run_manager` / `viewer`，见契约 §6）裁决，越权 403；`viewer` 只读并脱敏。
 2. **分页**：`{count, results}`，`page` 默认 1，`page_size` 默认 20、上限 200；非法参数 400。
 3. **错误体**：`{code, message, detail, field_errors, trace_id}`；校验错误必须进 `field_errors`。
 4. **幂等**：POST/PUT/PATCH 必须带 `Idempotency-Key`；同 key 不同请求体 409。
@@ -465,3 +493,4 @@
 | v1.12 | 2026-12-21 | 文档口径中性化：交付物文档清单改为实际存在的文件（`README.md`、`滑档案例答辩卡片.txt`），移除对已删除的案例演示说明文件的引用；契约版本引用 v1.3→v1.7 |
 | v1.13 | 2026-12-21 | 新增 V201：招生计划年份口径收敛（前端去掉年份筛选/输入、保存带入版本年份；后端序列化器与 CSV 导入校验 `year` = 版本年份）；阶段八区间更新为 V186–V201；契约升 v1.8，`project.md` 升 v1.12 |
 | v1.14 | 2026-12-21 | 新增 V202：界面去主键化（列表/结果页不展示 `id`，改业务编号与计划业务键；志愿「计划」列可点击定位招生计划行；后端补只读字段、计划业务键同版本唯一校验、计划下拉 `label`、统计补 `junior_school_name`）；阶段八区间更新为 V186–V202；契约升 v1.9，`project.md` 升 v1.13 |
+| v1.15 | 2026-12-21 | 补阶段九/十（V203–V214：五角色权限与审批流程、界面最小权限/运行清理/viewer 脱敏/admin 约束）并同步最终口径：交付物“三个账号”→五角色、跨阶段通用要求权限改五角色矩阵；契约升 v2.0（§6 五角色/权限矩阵/`permissions`、§2.1/§2.8 新字段、§2.20 新对象与错误码、§3.3/§3.4/§3.7/§3.8 新接口、§4 门禁与脱敏） |

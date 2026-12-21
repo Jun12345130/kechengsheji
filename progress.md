@@ -15,8 +15,8 @@
 | 项目 | 状态 |
 |---|---|
 | 快照日期 | 2026-12-21 |
-| 当前阶段 | **阶段八（同源派生版本跨版本对比 + 滑档案例）已完成；V1–V202 全部通过（其中 V200 为 D21 残留维护补丁、V201 为招生计划年份口径收敛、V202 为界面去主键化），项目进入交付维护** |
-| 已完成验收编号 | 阶段一 `V1–V28`、阶段二 `V29–V63`、阶段三 `V64–V84`、阶段四 `V85–V108`、阶段五 `V109–V145`、阶段六 `V146–V175`、阶段七 `V176–V185`、阶段八 `V186–V202`（含维护补丁 `V200`、`V201`、`V202`，全部通过） |
+| 当前阶段 | **阶段一~十全部完成；V1–V214 全部通过（其中 V200–V202 为阶段八后的维护补丁：D21 残留、招生计划年份口径收敛、界面去主键化；V203–V208 为阶段九五角色权限与审批流程；V209–V214 为阶段十界面最小权限/运行清理/viewer 脱敏/admin 约束），项目进入交付维护** |
+| 已完成验收编号 | 阶段一 `V1–V28`、阶段二 `V29–V63`、阶段三 `V64–V84`、阶段四 `V85–V108`、阶段五 `V109–V145`、阶段六 `V146–V175`、阶段七 `V176–V185`、阶段八 `V186–V202`（含维护补丁 `V200`、`V201`、`V202`）、阶段九 `V203–V208`、阶段十 `V209–V214`（全部通过） |
 | 未开工验收编号 | 无 |
 | 后端 | Django 5.2.19 + DRF；`catalog`、`imports`、`simulation`、`runs`、`results` 五个 app，`results` 为只读聚合无迁移；导入仅支持 CSV；演示数据命令 `seed_demo_data`（通用）与 `seed_case_data`（滑档案例） |
 | 前端 | Vue 3 + Vite，14 条路由；投档运行与结果五页均已联调，`npm run build` 通过 |
@@ -42,6 +42,8 @@
 | 六 | 结果查询 + 统计 + CSV 导出 + 运行对比 | V146–V175 | ✅ 已完成 |
 | 七 | 收尾：文档、演示脚本、全链路回归与交付 | V176–V185 | ✅ 已完成 |
 | 八 | 同源派生版本跨版本对比 + 滑档案例数据 | V186–V202 | ✅ 已完成 |
+| 九 | 五角色权限与审批流程（冻结/解冻、规则审批、成绩审计、版本治理） | V203–V208 | ✅ 已完成 |
+| 十 | 界面最小权限、运行清理、viewer 脱敏、admin 后台只读约束 | V209–V214 | ✅ 已完成 |
 
 各阶段允许改动范围、禁止改动清单与逐条验收标准，见 [plan.md](./plan.md) 对应章节，不要凭记忆施工。
 
@@ -194,6 +196,32 @@
 
 ---
 
+### 3.9 阶段九（V203–V208，五角色权限与审批流程，2026-12-21）
+
+| 验收项 | 结果 |
+|---|---|
+| V203 权限体系 | 五角色组（`admin` / `data_admin` / `rule_manager` / `run_manager` / `viewer`）；`accounts/permissions.py` 定义角色优先级（`admin > run_manager > rule_manager > data_admin > viewer`，`is_superuser` 未分组按 `admin`）与全部权限类；`IsOperator` 仅作兼容别名；`manage.py setup_roles` 创建/同步五账号五组（旧 `operator` 改名 `run_manager`）；`/api/auth/login`、`/api/auth/me` 返回 `role` / `role_label` / `permissions` |
+| V204 数据冻结 | `DataVersion` 增 `data_frozen` / `data_frozen_at` / `data_frozen_by` / `freeze_note` / `pending_unfreeze` 等（迁移 `catalog.0003/0004`），新增 `UnfreezeRequest`、`StudentChangeLog`；冻结 → 申请解冻 → 审批闭环（`POST /api/data-versions/{id}/freeze/`、`.../unfreeze-requests/`、`POST /api/unfreeze-requests/{id}/review/`、`GET /api/unfreeze-requests/`）；冻结期间写基础数据/导入/生成/执行 `409 DATA_FROZEN`；创建或执行运行未冻结 `409 DATA_NOT_FROZEN`；手动锁定同时置 `data_frozen=true` |
+| V205 规则审批 | `RuleConfig` 增 `approval_status` / `has_approved` / `pending_*` 及 `RuleChangeLog`（迁移 `simulation.0002`）；`PUT /api/rule-configs/current/`：admin 直接生效、rule_manager 只写待审批值；`POST /api/rule-configs/review/`、`GET /api/rule-configs/logs/`；待审批/无生效规则创建运行分别 `409 RULE_PENDING_APPROVAL` / `409 RULE_NOT_APPROVED` |
+| V206 成绩审计 | 修改 `total_score` / `tie_break_no` / `is_public_eligible` 与删除考生必须带 `change_reason`；页面修改与 CSV 导入写 `StudentChangeLog`；`GET /api/students/{id}/history/`（admin / data_admin / viewer 可读）；记录不可删改 |
+| V207 版本治理 | 锁定 / 删除仅 admin；data_admin 可新建 / 复制草稿、冻结、申请解冻；rule_manager 只拿到精简版本列表（版本详情/计数 403） |
+| V208 全量回归 | 阶段九收尾时全量 302 项测试通过；`manage.py check` 0 issues；`npm run build` 成功；五账号真实 HTTP 冒烟通过 |
+
+### 3.10 阶段十（V209–V214，界面最小权限 + 运行清理 + viewer 脱敏 + admin 约束，2026-12-21）
+
+| 验收项 | 结果 |
+|---|---|
+| V209 界面最小权限 | 前端按 `session.can(...)` 裁剪菜单 / 按钮 / 表单：预检/执行/取消、基础数据新增/编辑/删除、数据导入上传、数据生成表单、规则编辑表单在无权限角色下不渲染；运行列表「新建运行」仅 `run_manager` / `admin`，删除入口仅 `admin` |
+| V210 运行清理 | `runs.RunDeletionLog`（迁移 `runs.0002`）；`DELETE /api/runs/{id}/`（仅 admin、仅终态、必填 `reason`；非终态 `409 RUN_NOT_DELETABLE`）；`GET /api/runs/deletion-logs/`（仅 admin）；RunsView 增加终态运行删除入口与“运行删除记录”表 |
+| V211 viewer 脱敏 | `core/masking.py`；考生 / 资格 / 志愿 / 修改历史 / 运行事件 / 结果列表详情 / 计划 / 对比 / 学生 CSV 导出对 viewer 统一脱敏（姓名保留首字 + `**`；考生号保留前 4 后 2、中间 `****`） |
+| V212 admin 约束 | `results` 接口先校验运行 `succeeded` 并实时 5 项对账，未通过 `409 RECONCILIATION_NOT_PASSED`（`detail.failed_checks`）；Django Admin 业务模型只读（`catalog` / `simulation` / `runs` / `imports`），账号与角色组可写 |
+| V213 文档同步 | `五角色权限与审批流程说明.md`（增补 3.6–3.8、接口速查与验证记录）；契约回填五角色 / 权限矩阵 / 新接口并升 v2.0；`plan.md` 补阶段九/十（V203–V214）；README §5.3–5.4 |
+| V214 全量回归 | 阶段十收尾时 316 项测试通过；合入 V200–V202 维护补丁后全量 322 项通过；`manage.py check` 0 issues、`npm run build` 成功；五账号真实 HTTP 冒烟通过 |
+
+- 实现要点：权限由 Django Group 承载，组名即角色名；`permissions_for_role` 生成前端布尔集合，唯一事实来源仍是服务端角色判断；越权 403 `PERMISSION_DENIED`。
+
+---
+
 ## 4. 演示数据与账号（截止 2026-12-15 验收）
 
 ### 4.1 数据版本
@@ -265,7 +293,7 @@
 1. 交付内容与启动方式见 [README.md](./README.md)；首次接手先读 README，再读本文件。
 2. 每次启动前设置 `DB_PASSWORD`（PowerShell：`$env:DB_PASSWORD = "..."`），否则数据库连接失败；`DJANGO_SECRET_KEY` 正式部署必须设置。
 3. 演示数据丢失或需要重置时，执行 `manage.py seed_demo_data`（幂等，固定 seed=20261201）；滑档案例数据用 `manage.py seed_case_data`（已存在则先 `--reset`）。数据不入库，版本清单随各环境数据库而定（见 §4.1）。
-4. 修改代码后回归：`manage.py check` + `manage.py test`（283 项）+ `npm run build`。
+4. 修改代码后回归：`manage.py check` + `manage.py test`（322 项）+ `npm run build`。
 5. 投档执行必须单进程 `runserver`；不要用多 worker 部署。
 6. 派生版本只读：需要改基础数据请新建版本或重新生成，不要试图改派生版本。
 7. git 提交与推送由负责人执行；当前工作区改动尚未提交。
@@ -293,4 +321,5 @@
 | 2026-12-21 | v1.14 | 历史验收证据行去本机化：V195「版本 32」→「非同源（无关）版本」、V199 的行主键/计划编号 → 文字描述、阶段六浏览器验收行的运行编号 → 「切换运行 / 基准运行 ↔ 对比运行」 |
 | 2026-12-21 | v1.15 | V201：招生计划年份口径收敛——招生计划页去掉年份筛选与年份输入（保存自动带入版本年份）；`PlanSerializer` 与 CSV 导入校验计划 `year` 必须等于 `DataVersion.year`（400 / `YEAR_MISMATCH`）；新增 3 项测试；契约升 v1.8（§2.5）、`project.md` 升 v1.12 |
 | 2026-12-21 | v1.16 | V202：界面去主键化——基础数据六类列表与结果页不再展示 `id`/计划 ID；志愿页「计划」列改为业务键并可点击跳招生计划页按业务键筛出唯一一行；后端补 `Choice` 只读展示字段、计划业务键同版本查重、计划下拉 `label`、统计补 `junior_school_name`；契约升 v1.9（§2.0/§2.5/§2.7/§3.2/§4.5）、`project.md` 升 v1.13 |
-| 2026-12-21 | v1.17 | 合并远端 main（「多权限多系统的优化」：五角色权限/审批/冻结/脱敏等，61 文件 + 4 个迁移）并解冲突（`README.md`、`backend/catalog/views.py`、`frontend/src/views/DashboardView.vue`、`项目启动说明.txt` 采用“双方保留”；StatsView 冲突上一轮已解）；随后 `migrate` 应用 `catalog.0003/0004`、`runs.0002`、`simulation.0002`（`makemigrations --check` 无遗漏）、`setup_roles` 同步五角色并统一重置五账号密码；清理遗留超级用户与旧 `operator` 组；`manage.py check` 0 issues、`manage.py test` 322 项 OK、`npm run build` 通过；浏览器复验前端显示（重置保留版本、无 `ID` 列、志愿「计划」列）与统计图 4 种类型切换仍在 |
+| 2026-12-21 | v1.17 | 合并远端 main（五角色权限/审批/冻结/脱敏等，61 文件 + 4 个迁移）并解冲突（`README.md`、`backend/catalog/views.py`、`frontend/src/views/DashboardView.vue`、`项目启动说明.txt` 采用“双方保留”；StatsView 冲突上一轮已解）；随后 `migrate` 应用 `catalog.0003/0004`、`runs.0002`、`simulation.0002`（`makemigrations --check` 无遗漏）、`setup_roles` 同步五角色并统一重置五账号密码；清理遗留超级用户与旧 `operator` 组；`manage.py check` 0 issues、`manage.py test` 322 项 OK、`npm run build` 通过；浏览器复验前端显示（重置保留版本、无 `ID` 列、志愿「计划」列）与统计图 4 种类型切换仍在 |
+| 2026-12-21 | v1.18 | 最终交付文档收口：契约升 v2.0 回填阶段九/十（五角色权限矩阵、`permissions`、数据冻结/解冻、规则审批、成绩审计、运行删除、viewer 脱敏、对账硬门禁与新错误码）；`plan.md` 补阶段九/十（V203–V208 / V209–V214）、交付物“三个账号”改五角色、通用要求权限改五角色矩阵；`progress.md` 补 §3.9/3.10 验收记录、§6 回归数改 322；README / 启动说明 / 五角色说明删除已删分支引用；删除 `frontend/README.md`（Vite 模板，无项目信息）；`project.md` 补五角色权限体系说明 |

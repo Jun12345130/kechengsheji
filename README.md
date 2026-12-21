@@ -8,8 +8,8 @@ Django 5.2 + DRF 后端、Vue 3 + Vite 前端、MySQL 8。功能覆盖：数据�
 |---|---|---|
 | 后端代码 | `backend/` | `catalog` / `imports` / `simulation` / `runs` / `results` 五个 app，迁移齐全 |
 | 前端代码 | `frontend/` | 14 条路由，`npm run build` 通过；`dist/` 与 `node_modules/` 不入库 |
-| 接口契约 | `接口契约草案.md` | v1.9，唯一权威规格；文末 §7.7 为实现偏差附录 |
-| 计划 | `plan.md` | 阶段一~八计划与 V1–V202 验收编号，全部完成 |
+| 接口契约 | `接口契约草案.md` | v2.0，唯一权威规格；文末 §7.7 为实现偏差附录 |
+| 计划 | `plan.md` | 阶段一~十计划与 V1–V214 验收编号，全部完成 |
 | 规则与偏差 | `project.md` | 红线、环境事实、已知偏差 D1–D22 及处置结论 |
 | 进度 | `progress.md` | 当前状态、各阶段证据、维护事项 |
 | 启动说明 | `项目启动说明.txt` | 安装、环境变量、启动、账号、接口速览、常见问题 |
@@ -21,7 +21,7 @@ Django 5.2 + DRF 后端、Vue 3 + Vite 前端、MySQL 8。功能覆盖：数据�
 
 ## 2. 快速启动
 
-> **从 GitHub 克隆后第一次运行必看**：仓库不包含 MySQL 数据和账号，且只有最新 `main` 分支才包含五角色版本。请先确认已拉取最新 `main`；否则请先切换到 `多权限多系统的优化` 分支再按下面步骤初始化。只启动前端、不建库/不迁移/不执行 `setup_roles` 时，任何账号都无法登录。
+> **从 GitHub 克隆后第一次运行必看**：仓库不包含 MySQL 数据和账号；五角色版本已在 `main` 上（请确认拉到最新 `main`）。按下面步骤初始化：只启动前端、不建库/不迁移/不执行 `setup_roles` 时，任何账号都无法登录。
 >
 > **登录入口**：`http://localhost:5173/`。`http://127.0.0.1:8000/admin/` 是 Django 后台，**只有 `admin` 超级用户可以登录**；`data_admin / rule_manager / run_manager / viewer` 是普通用户（`is_staff=False`），只能从前端登录页登录，用它们登 Django 后台会提示用户名或密码错误，这是按角色设计，不是故障。
 
@@ -71,7 +71,7 @@ npm run dev
 | 登录页报“服务异常/网络异常”，带 `trace_id`（HTTP 500） | 后端未启动、`DB_PASSWORD` 未设置、未执行 `migrate`，或前端代理连不上 8000 | 先打开 `http://127.0.0.1:8000/api/health/`，确认 `database` 为 `ok`；再检查 `migrate` 与 `setup_roles` 是否在本机库执行过 |
 | `data_admin` 等账号登 `http://127.0.0.1:8000/admin/` 失败 | Django 后台只有超级用户 `admin` 能进，其余角色是普通用户 | 改从 `http://localhost:5173/` 登录；四个业务角色没有 Django 后台权限是设计如此 |
 | 别人电脑打不开 / 登录请求失败 | 前端和 8000 后端只监听本机，Vite 代理也只指向 `127.0.0.1:8000`；`ALLOWED_HOSTS` 与 CORS 仅允许 `localhost` / `127.0.0.1:5173` | 在本机运行；或由管理员做局域网/服务器部署（开放 8000、5173 并配置 `ALLOWED_HOSTS`、CORS 与前端代理地址）。GitHub 仓库本身不会直接运行 |
-| 在 GitHub 页面看代码后克隆下来仍没有五角色 | 默认分支或克隆的是旧提交 | 拉取最新 `main`，或在 GitHub 切换到 `多权限多系统的优化` 分支；确认 `backend/accounts/management/commands/setup_roles.py` 存在 |
+| 在 GitHub 页面看代码后克隆下来仍没有五角色 | 默认分支或克隆的是旧提交 | 拉取最新 `main`；确认 `backend/accounts/management/commands/setup_roles.py` 存在，再执行 `manage.py setup_roles` |
 
 ## 3. 演示账号
 

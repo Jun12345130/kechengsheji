@@ -2,12 +2,12 @@
 
 > 文档定位：本文件是**全项目最高约束**，记录红线、边界、环境事实、协作规则与已知偏差。
 > 任何阶段开工前必须先读本文件；任何与本文件冲突的实现都视为越界。
-> 版本：v1.13 ｜ 最后更新：2026-12-21 ｜ 维护人：项目负责人
+> 版本：v1.14 ｜ 最后更新：2026-12-21 ｜ 维护人：项目负责人
 >
 > 配套文档：
 > - `plan.md`：从阶段一到交付的全量开发计划（带版本号，会随计划调整升版）
 > - `progress.md`：当前进度快照，用于跨对话恢复记忆
-> - `接口契约草案.md`：接口与数据结构的**唯一权威规格**（v1.9），本文件与 `plan.md` 只引用其章节，不复制
+> - `接口契约草案.md`：接口与数据结构的**唯一权威规格**（v2.0），本文件与 `plan.md` 只引用其章节，不复制
 
 ---
 
@@ -43,6 +43,7 @@
 | 后端解释器 | `backend\.venv\Scripts\python.exe`（Python 3.12 虚拟环境；不依赖全局 python 路径） |
 | Django / DRF | 5.2.19 LTS / 3.18.3（**禁止升级 Django 6.x**，本机 MySQL 8.0 不兼容） |
 | 数据库 | MySQL 8.0.45，库 `gz_admission`，字符集 utf8mb4 |
+| 权限体系 | 五角色（`admin` / `data_admin` / `rule_manager` / `run_manager` / `viewer`），由 Django Group 承载，组名即角色名；`manage.py setup_roles` 创建/同步账号与角色组；权限矩阵见《五角色权限与审批流程说明.md》与契约 §6 |
 | 其他后端依赖 | PyMySQL 1.2.4、django-cors-headers 4.9.0、django-simpleui 2026.1.13、pandas 3.1.2 |
 | 前端 | Vue 3.5.46 + Vite 8.4.0 + Vue Router + Pinia + Element Plus + ECharts + Axios |
 | 端口 | 后端 `127.0.0.1:8000`，前端 `localhost:5173`（Vite 代理 `/api` → 8000） |
@@ -63,16 +64,22 @@
 ```text
 backend/
 ├── config/        settings.py（唯一配置入口）、urls.py（总路由）
-├── core/          exceptions.py（ApiError + 统一异常处理）、middleware.py（X-Trace-Id）、
-│                  pagination.py（StandardPagination）、idempotency.py（IdempotencyMixin）
-├── accounts/      阶段一：登录/登出/me、IsOperator 权限、管理员注册
-├── catalog/       阶段二：DataVersion + 六类基础数据 + meta 枚举/选项
-└── <后续阶段>     imports / generations / rules / runs / results（阶段三~六）
+├── core/          exceptions.py（统一异常处理）、middleware.py（X-Trace-Id）、pagination.py、
+│                  idempotency.py（IdempotencyMixin）、masking.py（viewer 脱敏）
+├── accounts/      登录 / 登出 / me、五角色权限（permissions.py：resolve_role、权限类、permissions_for_role）、
+│                  management command：setup_roles（五个账号与角色组）
+├── catalog/       DataVersion（含 data_frozen / 血缘）+ 六类基础数据 + meta 枚举/选项 +
+│                  冻结 / 解冻审批（UnfreezeRequest）+ 考生修改审计（audit.py / StudentChangeLog）
+├── imports/       CSV 导入、模板、导入记录（含冻结校验与审计）
+├── simulation/    数据生成、规则参数（approval_status / pending 审批）+ RuleChangeLog
+├── runs/          运行生命周期、预检、投档、余额/流水/事件/对账、RunDeletionLog（运行删除记录）
+├── results/       只读结果聚合：考生 / 计划 / 初中名额 / 统计 / 导出 / 对比（对账硬门禁 + 脱敏）
 frontend/src/
 ├── api/           http.js（token 注入、Idempotency-Key、错误归一）、index.js（全部接口路径）
 ├── config/        baseEntities.js（六类字段、筛选、排序白名单）
-├── views/         14 个页面，已全部完成
-├── stores/        session / meta / app
+├── components/    EnumTag / ErrorBlock / StatsChart（柱状 / 折线 / 饼图 / 环形图）/ VersionBar
+├── views/         登录、总览、数据版本、基础数据、导入、生成、规则参数、运行与结果、统计、对比等页面组件
+├── stores/        session（role / permissions）/ meta / app
 └── composables/   usePagedList / useRunPolling / useReconciliationGate / useChart
 ```
 
@@ -96,7 +103,7 @@ frontend/src/
 
 ### 4.2 数据红线
 
-1. `auth_user`、`auth_group` 的既有数据不得改动（账号由负责人在 Admin 维护）。
+1. `auth_user`、`auth_group` 由 `manage.py setup_roles` 创建/同步（或 Django Admin 维护），未授权不得改动。
 2. 已锁定（`status=locked`）的数据版本**只读**：任何写操作（含 PUT/PATCH/DELETE/bulk/clone 源版本）不得修改其数据，返回 `409`。
 3. 数据版本之间必须隔离：所有业务数据行都带 `data_version_id`，不跨版本复用。
 4. 运行相关数据（余额、流水、事件、结果、统计）必须挂在具体 `run_id` 下，禁止跨运行混用。
@@ -206,3 +213,4 @@ frontend/src/
 | v1.11 | 2026-12-21 | 文档口径中性化：明确“数据不入库”（仓库只含代码/迁移/生成命令，版本清单与主键 id 因环境而异，可复现数据集只有 `seed_demo_data` 与 `seed_case_data` 两个命令）；移除对已删除的案例演示说明文件的引用，统一指向 `滑档案例答辩卡片.txt`；清理本机路径（盘符路径）与本机库状态描述 |
 | v1.12 | 2026-12-21 | V201：招生计划年份口径收敛——计划 `year` 由数据版本派生（前端招生计划页去掉年份筛选与年份输入、保存自动带入版本年份；后端 `PlanSerializer` 与 CSV 导入校验 `year` 必须等于版本年份，不一致 400 / `YEAR_MISMATCH`）；契约 §2.5 补口径、升 v1.8 |
 | v1.13 | 2026-12-21 | V202：界面去主键化——前端六类基础数据列表与结果页不再展示 `id`/计划 ID，改用业务编号与计划业务键；志愿页「计划」列可点击跳招生计划页按业务键筛出唯一一行；后端补 `Choice` 只读展示字段、计划业务键同版本查重、`meta/options` 计划 `label`、统计补 `junior_school_name`；契约升 v1.9 |
+| v1.14 | 2026-12-21 | 最终交付收口：环境事实补五角色权限体系行、代码结构树更新为最终形态（accounts 五角色 + masking/audit/审批/RunDeletionLog/results 等）、数据红线第 1 条改为 setup_roles 口径；与契约 v2.0、README、plan(V203–V214)、progress(§3.9/3.10) 同步 |

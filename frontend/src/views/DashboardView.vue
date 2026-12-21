@@ -1,14 +1,21 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { dataVersionApi, healthApi, planApi, runApi, studentApi } from '@/api'
+import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
 import { formatDateTime } from '@/utils/format'
 import EnumTag from '@/components/EnumTag.vue'
 import ErrorBlock from '@/components/ErrorBlock.vue'
 
 const router = useRouter()
+const app = useAppStore()
+const versionScopeText = computed(() => {
+  if (app.currentDataVersion?.version_no) return `版本 ${app.currentDataVersion.version_no}`
+  return app.currentDataVersionId ? '顶栏所选版本' : '未选版本（最新版本）'
+})
+
 const session = useSessionStore()
 const canBasic = computed(() => session.can('can_view_basic_data'))
 const canRuns = computed(() => session.can('can_view_runs'))
@@ -62,6 +69,13 @@ async function loadRecent() {
   }
 }
 
+// 考生/招生计划数量属于版本数据：必须按顶栏所选版本统计，否则会拿“最新版本”的数量冒充所选版本（project.md D21）
+function loadVersionCounts() {
+  const dataVersionId = app.currentDataVersionId || undefined
+  loadCount('students', () => studentApi.list({ page: 1, page_size: 1, data_version_id: dataVersionId }))
+  loadCount('plans', () => planApi.list({ page: 1, page_size: 1, data_version_id: dataVersionId }))
+}
+
 onMounted(() => {
   loadHealth()
   if (showRuns.value) {
@@ -70,10 +84,16 @@ onMounted(() => {
   }
   loadCount('versions', () => dataVersionApi.list({ page: 1, page_size: 1 }))
   if (showStudents.value) {
-    loadCount('students', () => studentApi.list({ page: 1, page_size: 1 }))
-    loadCount('plans', () => planApi.list({ page: 1, page_size: 1 }))
+    loadVersionCounts()
   }
 })
+
+watch(
+  () => [app.currentDataVersionId, app.refreshKey],
+  () => {
+    if (showStudents.value) loadVersionCounts()
+  },
+)
 </script>
 
 <template>
@@ -105,11 +125,13 @@ onMounted(() => {
       <div v-if="showStudents" class="stat-card">
         <div class="label">考生</div>
         <div class="value">{{ counts.students ?? '—' }}</div>
+        <div class="muted" style="font-size: 12px">{{ versionScopeText }}</div>
         <div v-if="countErrors.students" class="muted">加载失败：{{ countErrors.students.message }}</div>
       </div>
       <div v-if="showStudents" class="stat-card">
         <div class="label">招生计划</div>
         <div class="value">{{ counts.plans ?? '—' }}</div>
+        <div class="muted" style="font-size: 12px">{{ versionScopeText }}</div>
         <div v-if="countErrors.plans" class="muted">加载失败：{{ countErrors.plans.message }}</div>
       </div>
       <div v-if="showRuns" class="stat-card">

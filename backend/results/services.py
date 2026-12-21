@@ -545,12 +545,14 @@ def build_stats(run):
         row['plan_id']: row['min_score']
         for row in admissions.values('plan_id').annotate(min_score=Min('total_score'))
     }
-    for plan in plans_qs.select_related('high_school').order_by('batch', 'high_school_id', 'id'):
+    for plan in plans_qs.select_related('high_school', 'junior_school').order_by('batch', 'high_school_id', 'id'):
         min_score_by_plan.append(
             {
                 'plan_id': plan.id,
                 'high_school_name': plan.high_school.name,
                 'batch': plan.batch,
+                'category': plan.category,
+                'junior_school_name': plan.junior_school.name if plan.junior_school_id else None,
                 'min_admitted_score': _number(min_scores.get(plan.id)),
             }
         )

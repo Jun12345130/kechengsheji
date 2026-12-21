@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { studentApi } from '@/api'
@@ -15,6 +15,7 @@ import EnumTag from '@/components/EnumTag.vue'
 import ErrorBlock from '@/components/ErrorBlock.vue'
 
 const route = useRoute()
+const router = useRouter()
 const entity = route.params.entity
 const config = getEntityConfig(entity)
 
@@ -26,6 +27,15 @@ const isStudent = entity === 'students'
 const initialFilters = { ordering: config.defaultOrdering, data_version_id: app.currentDataVersionId || '' }
 config.filters.forEach((field) => {
   initialFilters[field.prop] = field.type === 'number' ? null : ''
+})
+// 其它页面可带业务键筛选跳入（例：志愿页「计划」列 → 招生计划页自动按 批次/高中/类别/初中 筛好）
+config.filters.forEach((field) => {
+  const raw = route.query[field.prop]
+  if (raw === undefined || raw === null || raw === '') return
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const numeric = field.type === 'number' || field.prop === 'batch' || field.prop.endsWith('_id')
+  const num = Number(value)
+  initialFilters[field.prop] = numeric && Number.isFinite(num) ? num : value
 })
 
 const { rows, total, loading, error, page, pageSize, filters, load, onPageChange, onSizeChange } = usePagedList(
@@ -124,6 +134,8 @@ const formRules = computed(() => {
 })
 
 onMounted(() => {
+  // 从其它页“带业务键”跳入的筛选已写入 filters，清掉地址栏查询串，避免刷新后又被套上一次旧筛选
+  if (Object.keys(route.query).length) window.history.replaceState({}, '', window.location.pathname)
   loadOptionsSafe()
   load()
 })
@@ -171,7 +183,12 @@ async function searchStudents(keyword) {
   if (!keyword) return
   studentLoading.value = true
   try {
-    const data = await studentApi.list({ keyword, page_size: 20 })
+    // 远程搜索考生同样必须限定在顶栏所选版本，否则会跨版本选到别的版本的考生主键（D21）
+    const data = await studentApi.list({
+      keyword,
+      data_version_id: app.currentDataVersionId || undefined,
+      page_size: 20,
+    })
     studentOptions.value = data?.results || []
   } catch (err) {
     showError(err, '考生搜索失败')
@@ -191,6 +208,19 @@ function handleSearch() {
   load({ resetPage: true })
 }
 
+// 志愿页「计划」列：与招生计划页同一套业务键（批次 · 高中 · 类别 · 第二批初中）
+function planLabelOf(row) {
+  const parts = [`第${row.batch}批`, meta.labelOf('category', row.plan_category), row.high_school_name || '']
+  if (row.plan_junior_school_name) parts.push(row.plan_junior_school_name)
+  return parts.filter(Boolean).join(' · ')
+}
+
+function goPlan(row) {
+  const query = { batch: row.batch, high_school_id: row.high_school_id, category: row.plan_category }
+  if (row.plan_junior_school_id) query.junior_school_id = row.plan_junior_school_id
+  router.push({ name: 'base-data', params: { entity: 'plans' }, query })
+}
+
 function handleReset() {
   Object.keys(filters).forEach((key) => {
     filters[key] = ''
@@ -199,6 +229,8 @@ function handleReset() {
     if (field.type === 'number') filters[field.prop] = null
   })
   filters.ordering = config.defaultOrdering
+  // 重置只清筛选条件：版本必须回填为顶栏所选版本，否则后端回退“最新版本”（project.md D21）
+  filters.data_version_id = app.currentDataVersionId || ''
   load({ resetPage: true })
 }
 
@@ -221,9 +253,6 @@ function resetForm() {
 function openCreate() {
   if (readonly.value) return
   resetForm()
-  if (entity === 'plans' && app.currentDataVersion?.year) {
-    form.year = app.currentDataVersion.year
-  }
   dialog.mode = 'create'
   dialog.rowId = null
   fieldErrors.value = {}
@@ -291,6 +320,17 @@ async function submitForm() {
   payload.data_version_id = app.currentDataVersionId
   if (isStudent) {
     payload.change_reason = changeReason.value.trim()
+  }
+
+  // 招生计划年份由数据版本派生，页面不再单独填写（契约 §2.5）。
+  if (entity === 'plans') {
+    const versionYear = app.currentDataVersion?.year
+    if (!versionYear) {
+      ElMessage.warning('数据版本信息尚未加载完成，请稍后重试')
+      dialog.saving = false
+      return
+    }
+    payload.year = versionYear
   }
 
   fieldErrors.value = {}
@@ -489,6 +529,9 @@ async function openHistory(row) {
               {{ row[col.prop] === true ? '是' : row[col.prop] === false ? '否' : '—' }}
             </template>
             <template v-else-if="col.type === 'nullable'">{{ displayNoneIfNil(row[col.prop]) }}</template>
+            <template v-else-if="col.type === 'planLink'">
+              <el-button link type="primary" size="small" @click="goPlan(row)">{{ planLabelOf(row) }}</el-button>
+            </template>
             <template v-else>{{ displayValue(row[col.prop]) }}</template>
           </template>
         </el-table-column>

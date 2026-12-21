@@ -37,13 +37,12 @@ export const entityConfigs = {
     needVersionLock: true,
     defaultOrdering: 'id',
     orderings: [
-      { value: 'id', label: 'ID 升序' },
+      { value: 'id', label: '录入顺序' },
       { value: 'code', label: '编号升序' },
       { value: 'name', label: '名称升序' },
     ],
     filters: [{ prop: 'keyword', label: '关键字', type: 'input', placeholder: '编号或名称' }],
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
       { prop: 'code', label: '学校编号', minWidth: 110 },
       { prop: 'name', label: '学校名称', minWidth: 160 },
       { prop: 'school_type', label: '学校类型', type: 'school_type', width: 130 },
@@ -63,13 +62,12 @@ export const entityConfigs = {
     needVersionLock: true,
     defaultOrdering: 'id',
     orderings: [
-      { value: 'id', label: 'ID 升序' },
+      { value: 'id', label: '录入顺序' },
       { value: 'code', label: '编号升序' },
       { value: 'name', label: '名称升序' },
     ],
     filters: [{ prop: 'keyword', label: '关键字', type: 'input', placeholder: '编号或名称' }],
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
       { prop: 'code', label: '学校编号', minWidth: 110 },
       { prop: 'name', label: '学校名称', minWidth: 160 },
       { prop: 'district', label: '所在区', minWidth: 110 },
@@ -91,7 +89,7 @@ export const entityConfigs = {
       { value: 'total_score', label: '总分升序' },
       { value: 'student_no', label: '考生编号升序' },
       { value: 'tie_break_no', label: '同分序号升序' },
-      { value: 'id', label: 'ID 升序' },
+      { value: 'id', label: '录入顺序' },
     ],
     filters: [
       { prop: 'keyword', label: '关键字', type: 'input', placeholder: '编号或姓名' },
@@ -123,20 +121,18 @@ export const entityConfigs = {
     needVersionLock: true,
     defaultOrdering: '-id',
     orderings: [
-      { value: '-id', label: 'ID 降序' },
-      { value: 'id', label: 'ID 升序' },
+      { value: '-id', label: '录入倒序' },
+      { value: 'id', label: '录入顺序' },
       { value: 'batch', label: '批次升序' },
       { value: 'initial_quota', label: '计划数升序' },
     ],
     filters: [
-      { prop: 'year', label: '年份', type: 'number', min: 2000, max: 2100 },
       { prop: 'batch', label: '批次', type: 'select', options: BATCH_OPTIONS },
       { prop: 'high_school_id', label: '高中', type: 'select', optionSource: 'high_schools' },
       { prop: 'junior_school_id', label: '初中', type: 'select', optionSource: 'junior_schools' },
       { prop: 'category', label: '类别', type: 'select', options: CATEGORY_OPTIONS },
     ],
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
       { prop: 'high_school_name', label: '高中', minWidth: 150 },
       { prop: 'batch', label: '批次', type: 'batch', width: 100 },
       { prop: 'category', label: '类别', type: 'category', width: 120 },
@@ -146,7 +142,6 @@ export const entityConfigs = {
       { prop: 'status', label: '状态', type: 'status', width: 100 },
     ],
     fields: [
-      { prop: 'year', label: '招生年份', type: 'number', required: true, min: 2000, max: 2100 },
       { prop: 'high_school_id', label: '高中', type: 'select', required: true, optionSource: 'high_schools' },
       { prop: 'batch', label: '批次', type: 'select', required: true, options: BATCH_OPTIONS },
       { prop: 'category', label: '计划类别', type: 'select', required: true, options: CATEGORY_OPTIONS },
@@ -170,7 +165,7 @@ export const entityConfigs = {
     orderings: [
       { value: 'exam_rank', label: '考核排名升序' },
       { value: '-exam_rank', label: '考核排名降序' },
-      { value: 'id', label: 'ID 升序' },
+      { value: 'id', label: '录入顺序' },
     ],
     filters: [
       { prop: 'keyword', label: '关键字', type: 'input', placeholder: '考生编号、姓名或备注' },
@@ -186,7 +181,6 @@ export const entityConfigs = {
       },
     ],
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
       { prop: 'student_no', label: '考生编号', minWidth: 120 },
       { prop: 'student_name', label: '考生姓名', minWidth: 100 },
       { prop: 'high_school_name', label: '高中', minWidth: 150 },
@@ -223,7 +217,7 @@ export const entityConfigs = {
     needVersionLock: true,
     defaultOrdering: 'id',
     orderings: [
-      { value: 'id', label: 'ID 升序' },
+      { value: 'id', label: '录入顺序' },
       { value: 'batch', label: '批次升序' },
       { value: 'order_no', label: '志愿序号升序' },
     ],
@@ -232,13 +226,12 @@ export const entityConfigs = {
       { prop: 'batch', label: '批次', type: 'select', options: BATCH_OPTIONS },
     ],
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
       { prop: 'student_no', label: '考生编号', minWidth: 120 },
       { prop: 'student_name', label: '考生姓名', minWidth: 100 },
       { prop: 'batch', label: '批次', type: 'batch', width: 100 },
       { prop: 'order_no', label: '志愿序号', width: 100 },
       { prop: 'high_school_name', label: '高中', minWidth: 150 },
-      { prop: 'plan_id', label: '计划 ID', width: 100 },
+      { prop: 'plan_label', label: '计划', minWidth: 240, type: 'planLink' },
     ],
     fields: [
       { prop: 'student_id', label: '考生', type: 'student', required: true },

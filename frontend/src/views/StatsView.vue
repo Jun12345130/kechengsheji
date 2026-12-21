@@ -33,10 +33,14 @@ const scorePoints = computed(() => scoreDistribution.value.map((item) => ({
   name: item.range,
   value: item.count ?? 0,
 })))
-const planPoints = computed(() => minScoreByPlan.value.map((item) => ({
-  name: `${item.high_school_name || ''} #${item.plan_id}`,
-  value: item.min_admitted_score,
-})))
+const planPoints = computed(() => minScoreByPlan.value.map((item) => {
+  // V202 去主键化：图例/横轴用业务键（高中 · 第N批[ · 第二批初中]），不展示 plan_id
+  const junior = item.junior_school_name ? ` · ${item.junior_school_name}` : ''
+  return {
+    name: `${item.high_school_name || ''} · 第${item.batch}批${junior}`,
+    value: item.min_admitted_score,
+  }
+}))
 
 function batchLabel(batch) {
   return meta.labelOf('batch', batch)

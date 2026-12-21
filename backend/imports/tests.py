@@ -386,6 +386,17 @@ class RelatedEntityImportTest(ImportApiTestBase):
         self.assertEqual(response.status_code, 201)
         self.assertTrue(Plan.objects.filter(high_school=self.hs4, batch=4).exists())
 
+    def test_plan_year_must_match_version_year(self):
+        content = csv_text(
+            'year,high_school_code,batch,category,initial_quota',
+            '2027,H004,4,unified,20',
+        )
+        response = self.upload('plans', content, dry_run=True)
+        self.assertEqual(response.status_code, 422)
+        error = response.data['detail']['errors'][0]
+        self.assertEqual(error['code'], 'YEAR_MISMATCH')
+        self.assertEqual(error['field'], 'year')
+
     def test_qualification_duplicate_pair(self):
         content = csv_text(
             'student_no,high_school_code,exam_rank',

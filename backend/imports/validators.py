@@ -267,6 +267,10 @@ def validate_plans(version, rows):
     for row_no, raw in rows:
         try:
             year = _int(raw, 'year', minimum=2000, maximum=2100)
+            if year != version.year:
+                raise RowError(
+                    'year', 'YEAR_MISMATCH', f'招生年份必须等于当前数据版本的年份（{version.year}）'
+                )
             high_code = _text(raw, 'high_school_code', max_length=32)
             batch = _int(raw, 'batch', minimum=1, maximum=4)
             category = _enum(raw, 'category', ('self_recruit', 'quota', 'unified'))

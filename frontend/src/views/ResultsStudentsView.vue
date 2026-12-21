@@ -230,7 +230,6 @@ init()
             <el-descriptions-item label="录取结果">{{ statusLabel(detail.status) }}</el-descriptions-item>
             <el-descriptions-item label="录取批次">{{ displayNoneIfNil(detail.admitted_batch) }}</el-descriptions-item>
             <el-descriptions-item label="录取学校">{{ displayNoneIfNil(detail.admitted_school_name) }}</el-descriptions-item>
-            <el-descriptions-item label="录取计划 ID">{{ displayNoneIfNil(detail.admitted_plan_id) }}</el-descriptions-item>
           </el-descriptions>
 
           <div class="block-title">各志愿处理结果</div>

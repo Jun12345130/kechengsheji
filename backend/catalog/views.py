@@ -225,16 +225,29 @@ class MetaOptionsView(APIView):
         year = filters.int_param(request, 'year')
         if year is not None:
             plans = plans.filter(year=year)
-        plan_options = [
-            {
-                'id': item.id,
-                'code': f'P{item.id}',
-                'name': f'{item.year} 第{item.batch}批 {item.high_school.name}',
-                'batch': item.batch,
-                'high_school_id': item.high_school_id,
-            }
-            for item in plans.select_related('high_school').order_by('id')
-        ]
+        category_labels = {
+            'self_recruit': '自主招生',
+            'quota': '名额分配',
+            'unified': '统一招生',
+        }
+        plan_options = []
+        for item in plans.select_related('high_school', 'junior_school').order_by('id'):
+            parts = [f'第{item.batch}批', category_labels.get(item.category, item.category), item.high_school.name]
+            if item.junior_school_id:
+                parts.append(item.junior_school.name)
+            plan_options.append(
+                {
+                    'id': item.id,
+                    'code': f'P{item.id}',
+                    'name': f'{item.year} 第{item.batch}批 {item.high_school.name}',
+                    'label': ' · '.join(parts),
+                    'batch': item.batch,
+                    'category': item.category,
+                    'high_school_id': item.high_school_id,
+                    'junior_school_id': item.junior_school_id,
+                    'junior_school_name': item.junior_school.name if item.junior_school_id else None,
+                }
+            )
         return Response(
             {
                 'high_schools': high_schools,
@@ -532,7 +545,7 @@ class QualificationDetailView(BaseDetailView):
 class ChoiceListView(BaseListCreateView):
     model = Choice
     serializer_class = ChoiceSerializer
-    select_related = ('student', 'high_school', 'plan')
+    select_related = ('student', 'high_school', 'plan', 'plan__junior_school')
     ordering_fields = ('id', 'batch', 'order_no')
     default_ordering = 'id'
     mask_students_for_viewer = True
@@ -550,7 +563,7 @@ class ChoiceListView(BaseListCreateView):
 class ChoiceDetailView(BaseDetailView):
     model = Choice
     serializer_class = ChoiceSerializer
-    select_related = ('student', 'high_school', 'plan')
+    select_related = ('student', 'high_school', 'plan', 'plan__junior_school')
     mask_students_for_viewer = True
 
 

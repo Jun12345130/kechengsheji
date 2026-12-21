@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { resultApi } from '@/api'
+import { resultApi, runApi } from '@/api'
 import { useMetaStore } from '@/stores/meta'
 import { useReconciliationGate } from '@/composables/useReconciliationGate'
 import ErrorBlock from '@/components/ErrorBlock.vue'
@@ -59,9 +59,25 @@ watch(juniorIdRef, (value) => {
   if (gate.passed.value) load()
 })
 
+// 可选初中必须取“该运行所属版本”的选项：不传版本会拿到最新版本的初中主键，
+// 后端按 run.data_version 查该初中会 404（project.md D21）
+async function loadOptionsForRun() {
+  if (!runIdRef.value) return
+  try {
+    const runData = await runApi.get(runIdRef.value)
+    await meta.loadOptions({ data_version_id: runData?.data_version_id || undefined })
+  } catch {
+    // 选项加载失败不阻断对账；下拉为空时页面已有提示文案
+  }
+}
+
+watch(runIdRef, () => {
+  loadOptionsForRun()
+})
+
 onMounted(() => {
   gate.check()
-  meta.loadOptions().catch(() => {})
+  loadOptionsForRun()
 })
 </script>
 
@@ -134,9 +150,8 @@ onMounted(() => {
       </div>
 
       <div v-if="data" class="card-block" v-loading="loading">
-        <div class="block-title">{{ data.junior_school?.name || '—' }}（ID {{ data.junior_school?.id ?? '—' }}）</div>
+        <div class="block-title">{{ data.junior_school?.name || '—' }}</div>
         <el-table :data="data.plans || []" border size="small">
-          <el-table-column prop="plan_id" label="计划 ID" width="100" />
           <el-table-column prop="high_school_name" label="高中" min-width="160" />
           <el-table-column prop="initial_quota" label="初始名额" width="110" />
           <el-table-column prop="admitted_count" label="已录取" width="100" />

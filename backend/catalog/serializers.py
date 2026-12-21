@@ -254,12 +254,38 @@ class PlanSerializer(VersionScopedSerializer):
         validators = []
 
     def validate(self, attrs):
+        # 招生计划年份由数据版本派生：只允许等于所属版本的 year，避免与版本不一致（契约 §2.5）
+        if 'year' in attrs:
+            version = self.current_version()
+            if version is not None and attrs['year'] != version.year:
+                raise serializers.ValidationError(
+                    {'year': [f'招生年份必须等于所属数据版本的年份（{version.year}）']}
+                )
         batch = attrs.get('batch', getattr(self.instance, 'batch', None))
         junior = attrs.get('junior_school', getattr(self.instance, 'junior_school', None))
         if batch == 2 and junior is None:
             raise serializers.ValidationError({'junior_school_id': ['第二批计划必须指定初中']})
         if batch != 2 and junior is not None:
             raise serializers.ValidationError({'junior_school_id': ['仅第二批计划可指定初中']})
+        # 同一版本内“计划业务键”（高中 + 批次 + 类别 + 第二批初中）必须唯一：
+        # 志愿“计划”列按该业务键定位招生计划行，重复会让定位不唯一（契约 §2.5）。
+        version = self.current_version()
+        high_school = attrs.get('high_school', getattr(self.instance, 'high_school', None))
+        category = attrs.get('category', getattr(self.instance, 'category', None))
+        if version is not None and high_school is not None and batch is not None and category:
+            queryset = Plan.objects.filter(
+                data_version=version,
+                high_school=high_school,
+                batch=batch,
+                category=category,
+                junior_school=junior if batch == 2 else None,
+            )
+            if self.instance is not None:
+                queryset = queryset.exclude(pk=self.instance.pk)
+            if queryset.exists():
+                raise serializers.ValidationError(
+                    {'high_school_id': ['该数据版本内已存在相同的招生计划（高中+批次+类别+第二批初中）']}
+                )
         return attrs
 
 
@@ -317,6 +343,12 @@ class ChoiceSerializer(VersionScopedSerializer):
     plan_id = serializers.PrimaryKeyRelatedField(
         source='plan', queryset=Plan.objects.all(), label='招生计划'
     )
+    # 计划业务键展示字段（只读，写入忽略）：前端据此显示“计划”并以同词定位招生计划行
+    plan_category = serializers.CharField(source='plan.category', read_only=True)
+    plan_junior_school_id = serializers.IntegerField(source='plan.junior_school_id', read_only=True)
+    plan_junior_school_name = serializers.CharField(
+        source='plan.junior_school.name', read_only=True, allow_null=True
+    )
 
     class Meta:
         model = Choice
@@ -331,6 +363,9 @@ class ChoiceSerializer(VersionScopedSerializer):
             'high_school_id',
             'high_school_name',
             'plan_id',
+            'plan_category',
+            'plan_junior_school_id',
+            'plan_junior_school_name',
         ]
         validators = []
 

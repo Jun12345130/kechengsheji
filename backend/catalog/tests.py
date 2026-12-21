@@ -131,8 +131,15 @@ class MetaApiTests(CatalogApiTestBase):
         self.assertEqual([item['id'] for item in body['plans']], [plan.id])
         self.assertEqual(body['plans'][0]['batch'], 3)
         self.assertEqual(body['plans'][0]['high_school_id'], high_school.id)
+        self.assertEqual(body['plans'][0]['label'], '第3批 · 统一招生 · 测试高中')
+        self.assertEqual(body['plans'][0]['category'], 'unified')
+        self.assertIsNone(body['plans'][0]['junior_school_id'])
+        self.assertIsNone(body['plans'][0]['junior_school_name'])
         for item in body['plans']:
-            self.assertTrue({'id', 'code', 'name', 'batch', 'high_school_id'} <= set(item))
+            self.assertTrue(
+                {'id', 'code', 'name', 'label', 'batch', 'category', 'high_school_id',
+                 'junior_school_id', 'junior_school_name'} <= set(item)
+            )
 
     def test_options_without_version_returns_empty_arrays(self):
         DataVersion.objects.all().delete()
@@ -512,6 +519,49 @@ class PlanApiTests(CatalogApiTestBase):
         listed = self.client.get('/api/plans/').json()['results'][0]
         self.assertEqual(listed['high_school_name'], '广雅中学')
 
+    def test_duplicate_plan_business_key_rejected(self):
+        high_school = self.make_high_school()
+        payload = {'year': 2026, 'high_school_id': high_school.id, 'batch': 3,
+                   'category': 'unified', 'initial_quota': 10}
+        self.assertEqual(self.post('/api/plans/', payload).status_code, 201)
+        response = self.post('/api/plans/', dict(payload, initial_quota=20))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('high_school_id', response.json()['field_errors'])
+
+    def test_patch_plan_to_duplicate_business_key_rejected(self):
+        high_school = self.make_high_school()
+        self.make_plan(high_school=high_school, batch=3, category='unified')
+        other = self.make_plan(high_school=high_school, batch=4, category='unified')
+        response = self.patch(f'/api/plans/{other.id}/', {'batch': 3})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('high_school_id', response.json()['field_errors'])
+        # 改到不冲突的批次仍可保存
+        response = self.patch(f'/api/plans/{other.id}/', {'batch': 4, 'initial_quota': 5})
+        self.assertEqual(response.status_code, 200)
+
+    def test_create_plan_year_must_equal_version_year(self):
+        high_school = self.make_high_school()
+        response = self.post(
+            '/api/plans/',
+            {'year': 2027, 'high_school_id': high_school.id, 'batch': 3,
+             'category': 'unified', 'initial_quota': 10},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('year', response.json()['field_errors'])
+
+    def test_patch_plan_year_must_equal_version_year(self):
+        plan = self.make_plan()
+        url = f'/api/plans/{plan.id}/'
+        response = self.patch(url, {'year': 2027})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('year', response.json()['field_errors'])
+        plan.refresh_from_db()
+        self.assertEqual(plan.year, 2026)
+        # 等于版本年份时正常保存
+        response = self.patch(url, {'year': 2026, 'initial_quota': plan.initial_quota})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['year'], 2026)
+
 
 class QualificationApiTests(CatalogApiTestBase):
     def test_invalid_status(self):
@@ -580,6 +630,24 @@ class ChoiceApiTests(CatalogApiTestBase):
         self.assertEqual(row['student_no'], 'S300')
         self.assertEqual(row['student_name'], '张三')
         self.assertEqual(row['high_school_name'], '高中A')
+        self.assertEqual(row['plan_category'], 'unified')
+        self.assertIsNone(row['plan_junior_school_id'])
+        self.assertIsNone(row['plan_junior_school_name'])
+
+    def test_list_includes_plan_junior_school_for_quota(self):
+        junior = self.make_junior_school(code='JQ1', name='名额初中')
+        plan_q = self.make_plan(
+            high_school=self.high_a, batch=2, category='quota', junior_school=junior
+        )
+        Choice.objects.create(
+            data_version=self.version, student=self.student, batch=2, order_no=1,
+            high_school=self.high_a, plan=plan_q,
+        )
+        response = self.client.get('/api/choices/', {'data_version_id': self.version.id})
+        row = response.json()['results'][0]
+        self.assertEqual(row['plan_category'], 'quota')
+        self.assertEqual(row['plan_junior_school_id'], junior.id)
+        self.assertEqual(row['plan_junior_school_name'], '名额初中')
 
     def test_duplicate_order_no(self):
         payload = {'student_id': self.student.id, 'batch': 3, 'order_no': 1,

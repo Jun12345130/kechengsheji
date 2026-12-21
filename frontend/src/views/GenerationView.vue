@@ -33,10 +33,11 @@ const submitting = ref(false)
 const result = ref(null)
 const error = ref(null)
 
-const canWrite = computed(() => session.isOperator)
+const canWrite = computed(() => session.can('can_write_imports'))
 const hasVersion = computed(() => Boolean(app.currentDataVersionId))
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
-const canSubmit = computed(() => canWrite.value && hasVersion.value && !locked.value && !submitting.value)
+const frozen = computed(() => Boolean(app.currentDataVersion?.data_frozen))
+const canSubmit = computed(() => canWrite.value && hasVersion.value && !locked.value && !frozen.value && !submitting.value)
 
 async function submit() {
   if (!canWrite.value) {
@@ -45,6 +46,10 @@ async function submit() {
   }
   if (!app.currentDataVersionId) {
     ElMessage.warning('请先在顶部选择数据版本')
+    return
+  }
+  if (locked.value || frozen.value) {
+    ElMessage.warning(locked.value ? '当前数据版本已锁定，不能生成数据' : '当前数据版本已冻结，请先申请解冻并经管理员审批')
     return
   }
   if (submitting.value) return
@@ -105,14 +110,22 @@ async function submit() {
 
     <el-alert
       v-if="!canWrite"
-      title="当前为只读账号（viewer），无法执行数据生成。"
+      title="当前角色只读：界面不提供数据生成入口。"
       type="info"
       :closable="false"
       show-icon
       class="mb"
     />
     <el-alert
-      v-if="!hasVersion"
+      v-else-if="frozen"
+      title="当前数据版本已冻结，不能生成数据。请由数据管理员在数据版本页申请解冻并经超级管理员审批。"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb"
+    />
+    <el-alert
+      v-if="canWrite && !hasVersion"
       title="请先在顶部选择数据版本，生成的数据将写入该版本。"
       type="warning"
       :closable="false"
@@ -120,7 +133,7 @@ async function submit() {
       class="mb"
     />
     <el-alert
-      v-else-if="locked"
+      v-else-if="canWrite && locked"
       title="当前数据版本已锁定，不能生成数据。请先复制为新版本。"
       type="warning"
       :closable="false"
@@ -128,7 +141,7 @@ async function submit() {
       class="mb"
     />
 
-    <div class="card-block">
+    <div v-if="canWrite" class="card-block">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="150px" class="gen-form">
         <el-form-item label="seed">
           <el-input-number v-model="form.seed" :min="1" :step="1" :controls="false" style="width: 220px" />
@@ -161,9 +174,9 @@ async function submit() {
       </el-form>
     </div>
 
-    <ErrorBlock v-if="error" :error="error" title="数据生成失败" />
+    <ErrorBlock v-if="canWrite && error" :error="error" title="数据生成失败" />
 
-    <div v-if="result" class="card-block">
+    <div v-if="canWrite && result" class="card-block">
       <div class="block-title">生成结果</div>
       <el-descriptions :column="2" border>
         <el-descriptions-item label="任务 ID">{{ result.id ?? '—' }}</el-descriptions-item>

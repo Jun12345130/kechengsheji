@@ -3,6 +3,7 @@
 契约 2.1–2.7：六类数据均归属一个数据版本（方案 A：版本之间数据隔离）。
 """
 
+from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -22,6 +23,18 @@ class DataVersion(models.Model):
     seed = models.BigIntegerField('随机种子', null=True, blank=True)
     status = models.CharField('状态', max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     remark = models.CharField('备注', max_length=200, null=True, blank=True)
+    # 数据冻结：冻结后六类基础数据只读，规则仍可调整；只有冻结后才能创建运行。
+    data_frozen = models.BooleanField('数据已冻结', default=False)
+    data_frozen_at = models.DateTimeField('冻结时间', null=True, blank=True)
+    data_frozen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='frozen_versions',
+        verbose_name='冻结人',
+    )
+    freeze_note = models.CharField('冻结说明', max_length=200, blank=True, default='')
     # 血缘：原始版本的 lineage_root 为空；复制出的派生版本指向血缘根版本。
     lineage_root = models.ForeignKey(
         'self',
@@ -303,3 +316,115 @@ class Choice(VersionedModel):
 
     def __str__(self):
         return f'{self.student_id} 第{self.batch}批 #{self.order_no}'
+
+
+class UnfreezeRequest(models.Model):
+    """数据解冻申请：数据管理员提交，超级管理员审批。"""
+
+    STATUS_PENDING = 'pending'
+    STATUS_APPROVED = 'approved'
+    STATUS_REJECTED = 'rejected'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, '待审批'),
+        (STATUS_APPROVED, '已批准'),
+        (STATUS_REJECTED, '已驳回'),
+    ]
+
+    data_version = models.ForeignKey(
+        DataVersion,
+        on_delete=models.CASCADE,
+        related_name='unfreeze_requests',
+        verbose_name='数据版本',
+    )
+    status = models.CharField('状态', max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    reason = models.CharField('申请原因', max_length=200)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='unfreeze_requests',
+        verbose_name='申请人',
+    )
+    requested_at = models.DateTimeField('申请时间', auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviewed_unfreeze_requests',
+        verbose_name='审批人',
+    )
+    reviewed_at = models.DateTimeField('审批时间', null=True, blank=True)
+    review_note = models.CharField('审批意见', max_length=200, blank=True, default='')
+
+    class Meta:
+        verbose_name = '解冻申请'
+        verbose_name_plural = verbose_name
+        ordering = ['-requested_at', '-id']
+
+    def __str__(self):
+        return f'unfreeze#{self.id} v{self.data_version_id} {self.status}'
+
+
+class StudentChangeLog(models.Model):
+    """学生成绩/同分序号/公办资格等关键字段的修改历史。"""
+
+    ACTION_CREATE = 'create'
+    ACTION_UPDATE = 'update'
+    ACTION_DELETE = 'delete'
+    ACTION_CHOICES = [
+        (ACTION_CREATE, '新增'),
+        (ACTION_UPDATE, '修改'),
+        (ACTION_DELETE, '删除'),
+    ]
+    SOURCE_API = 'api'
+    SOURCE_IMPORT = 'import'
+    SOURCE_CHOICES = [
+        (SOURCE_API, '页面手工'),
+        (SOURCE_IMPORT, 'CSV 导入'),
+    ]
+
+    data_version = models.ForeignKey(
+        DataVersion,
+        on_delete=models.CASCADE,
+        related_name='student_change_logs',
+        verbose_name='数据版本',
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='change_logs',
+        verbose_name='考生',
+    )
+    student_no = models.CharField('考生编号', max_length=32)
+    student_name = models.CharField('考生姓名', max_length=64, blank=True, default='')
+    action = models.CharField('操作', max_length=16, choices=ACTION_CHOICES)
+    source = models.CharField('来源', max_length=16, choices=SOURCE_CHOICES, default=SOURCE_API)
+    field_name = models.CharField('字段', max_length=32)
+    old_value = models.CharField('旧值', max_length=32, blank=True, default='')
+    new_value = models.CharField('新值', max_length=32, blank=True, default='')
+    reason = models.CharField('修改原因', max_length=200, blank=True, default='')
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='student_change_logs',
+        verbose_name='操作人',
+    )
+    changed_at = models.DateTimeField('操作时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '学生修改记录'
+        verbose_name_plural = verbose_name
+        ordering = ['-changed_at', '-id']
+        indexes = [
+            models.Index(fields=['data_version', 'student_no']),
+            models.Index(fields=['changed_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.student_no} {self.action} {self.field_name}'

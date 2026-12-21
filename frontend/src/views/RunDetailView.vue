@@ -19,7 +19,7 @@ const session = useSessionStore()
 const meta = useMetaStore()
 
 const runIdRef = computed(() => Number(route.params.runId))
-const canWrite = computed(() => session.isOperator)
+const canWrite = computed(() => session.can('can_manage_runs'))
 
 const run = ref(null)
 const runLoading = ref(false)
@@ -244,7 +244,7 @@ async function loadRun() {
 
 async function doPrecheck() {
   if (!canWrite.value) {
-    ElMessage.warning('当前为只读账号，无法执行预检')
+    ElMessage.warning('当前角色不能执行预检（仅投档管理员/超级管理员可操作）')
     return
   }
   if (precheckLoading.value) return
@@ -286,7 +286,7 @@ function executeErrorMessage(err) {
 
 async function doExecute() {
   if (!canWrite.value) {
-    ElMessage.warning('当前为只读账号，无法执行投档')
+    ElMessage.warning('当前角色不能执行投档（仅投档管理员/超级管理员可操作）')
     return
   }
   if (!precheckPassed.value) {
@@ -328,7 +328,7 @@ async function doExecute() {
 
 async function doCancel() {
   if (!canWrite.value) {
-    ElMessage.warning('当前为只读账号，无法取消运行')
+    ElMessage.warning('当前角色不能取消运行（仅投档管理员/超级管理员可操作）')
     return
   }
   if (cancelling.value) return
@@ -432,6 +432,14 @@ onMounted(() => {
     </div>
 
     <ErrorBlock v-if="runError" :error="runError" title="运行加载失败" @retry="loadRun" />
+    <el-alert
+      v-if="run && !canWrite"
+      title="当前角色只读：可以查看预检结果、执行进度、余额、结转、事件、对账与结果；界面不提供预检、执行或取消入口。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="card-block"
+    />
     <el-result
       v-if="runError?.isNotFound"
       icon="warning"
@@ -472,6 +480,7 @@ onMounted(() => {
         <div class="block-title-row">
           <span class="block-title">预检</span>
           <el-button
+            v-if="canWrite"
             size="small"
             type="primary"
             :loading="precheckLoading"
@@ -480,7 +489,7 @@ onMounted(() => {
           >
             执行预检
           </el-button>
-          <span class="muted small">未预检或预检未通过时，执行按钮不可用</span>
+          <span v-if="canWrite" class="muted small">未预检或预检未通过时，执行按钮不可用</span>
         </div>
 
         <ErrorBlock v-if="precheckError" :error="precheckError" title="预检失败" :show-retry="false" />
@@ -517,7 +526,7 @@ onMounted(() => {
         <el-empty v-else description="尚未预检，请点击「执行预检」" :image-size="60" />
       </div>
 
-      <div class="card-block">
+      <div v-if="canWrite" class="card-block">
         <div class="block-title-row">
           <span class="block-title">执行</span>
           <el-select v-model="executeBatch" style="width: 260px" :disabled="!canExecute">

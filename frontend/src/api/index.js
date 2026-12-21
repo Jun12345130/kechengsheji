@@ -7,7 +7,7 @@ function crud(base) {
     create: (payload) => post(`${base}/`, payload),
     update: (id, payload) => put(`${base}/${id}/`, payload),
     patch: (id, payload) => patch(`${base}/${id}/`, payload),
-    remove: (id) => del(`${base}/${id}/`),
+    remove: (id, params) => del(`${base}/${id}/`, { params }),
   }
 }
 
@@ -31,11 +31,18 @@ export const dataVersionApi = {
   get: (id) => get(`/data-versions/${id}/`),
   create: (payload) => post('/data-versions/', payload),
   clone: (id, payload) => post(`/data-versions/${id}/clone/`, payload),
+  lock: (id) => post(`/data-versions/${id}/lock/`, {}),
+  freeze: (id, payload) => post(`/data-versions/${id}/freeze/`, payload || {}),
+  requestUnfreeze: (id, payload) => post(`/data-versions/${id}/unfreeze-requests/`, payload),
+  unfreezeRequests: (params) => get('/unfreeze-requests/', params),
+  reviewUnfreeze: (id, payload) => post(`/unfreeze-requests/${id}/review/`, payload),
+  remove: (id) => del(`/data-versions/${id}/`),
 }
 
 export const highSchoolApi = crud('/high-schools')
 export const juniorSchoolApi = crud('/junior-schools')
 export const studentApi = crud('/students')
+studentApi.history = (id, params) => get(`/students/${id}/history/`, params)
 export const planApi = crud('/plans')
 export const qualificationApi = crud('/qualifications')
 export const choiceApi = {
@@ -62,11 +69,15 @@ export const ruleApi = {
   current: (params) => get('/rule-configs/current/', params),
   save: (payload) => put('/rule-configs/current/', payload),
   previewTiers: (payload) => post('/rule-configs/preview-tiers/', payload),
+  review: (payload) => post('/rule-configs/review/', payload),
+  logs: (params) => get('/rule-configs/logs/', params),
 }
 
 export const runApi = {
   list: (params) => get('/runs/', params),
   get: (id) => get(`/runs/${id}/`),
+  remove: (id, payload) => del(`/runs/${id}/`, { data: payload || {} }),
+  deletionLogs: () => get('/runs/deletion-logs/'),
   create: (payload) => post('/runs/', payload),
   precheck: (id) => post(`/runs/${id}/precheck/`, {}),
   execute: (id, batch) => post(`/runs/${id}/execute/`, { batch }),

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { dataVersionApi, healthApi, planApi, runApi, studentApi } from '@/api'
 import { useAppStore } from '@/stores/app'
+import { useSessionStore } from '@/stores/session'
 import { formatDateTime } from '@/utils/format'
 import EnumTag from '@/components/EnumTag.vue'
 import ErrorBlock from '@/components/ErrorBlock.vue'
@@ -14,6 +15,14 @@ const versionScopeText = computed(() => {
   if (app.currentDataVersion?.version_no) return `版本 ${app.currentDataVersion.version_no}`
   return app.currentDataVersionId ? '顶栏所选版本' : '未选版本（最新版本）'
 })
+
+const session = useSessionStore()
+const canBasic = computed(() => session.can('can_view_basic_data'))
+const canRuns = computed(() => session.can('can_view_runs'))
+const canRules = computed(() => session.can('can_view_rules'))
+const canImports = computed(() => session.can('can_view_imports'))
+const showStudents = computed(() => canBasic.value)
+const showRuns = computed(() => canRuns.value)
 
 const counts = reactive({ versions: null, students: null, plans: null, runs: null })
 const countErrors = reactive({ versions: null, students: null, plans: null, runs: null })
@@ -69,15 +78,21 @@ function loadVersionCounts() {
 
 onMounted(() => {
   loadHealth()
-  loadRecent()
+  if (showRuns.value) {
+    loadRecent()
+    loadCount('runs', () => runApi.list({ page: 1, page_size: 1 }))
+  }
   loadCount('versions', () => dataVersionApi.list({ page: 1, page_size: 1 }))
-  loadVersionCounts()
-  loadCount('runs', () => runApi.list({ page: 1, page_size: 1 }))
+  if (showStudents.value) {
+    loadVersionCounts()
+  }
 })
 
 watch(
   () => [app.currentDataVersionId, app.refreshKey],
-  () => loadVersionCounts(),
+  () => {
+    if (showStudents.value) loadVersionCounts()
+  },
 )
 </script>
 
@@ -107,19 +122,19 @@ watch(
         <div class="value">{{ counts.versions ?? '—' }}</div>
         <div v-if="countErrors.versions" class="muted">加载失败：{{ countErrors.versions.message }}</div>
       </div>
-      <div class="stat-card">
+      <div v-if="showStudents" class="stat-card">
         <div class="label">考生</div>
         <div class="value">{{ counts.students ?? '—' }}</div>
         <div class="muted" style="font-size: 12px">{{ versionScopeText }}</div>
         <div v-if="countErrors.students" class="muted">加载失败：{{ countErrors.students.message }}</div>
       </div>
-      <div class="stat-card">
+      <div v-if="showStudents" class="stat-card">
         <div class="label">招生计划</div>
         <div class="value">{{ counts.plans ?? '—' }}</div>
         <div class="muted" style="font-size: 12px">{{ versionScopeText }}</div>
         <div v-if="countErrors.plans" class="muted">加载失败：{{ countErrors.plans.message }}</div>
       </div>
-      <div class="stat-card">
+      <div v-if="showRuns" class="stat-card">
         <div class="label">运行次数</div>
         <div class="value">{{ counts.runs ?? '—' }}</div>
         <div v-if="countErrors.runs" class="muted">加载失败：{{ countErrors.runs.message }}</div>
@@ -132,13 +147,14 @@ watch(
       </div>
       <div class="toolbar" style="margin-bottom: 0">
         <el-button @click="router.push('/data-versions')">数据版本</el-button>
-        <el-button @click="router.push('/base-data/students')">考生数据</el-button>
-        <el-button @click="router.push('/rule-configs')">规则参数</el-button>
-        <el-button type="primary" @click="router.push('/runs')">投档运行</el-button>
+        <el-button v-if="showStudents" @click="router.push('/base-data/students')">考生数据</el-button>
+        <el-button v-if="canImports" @click="router.push('/imports')">数据导入</el-button>
+        <el-button v-if="canRules" @click="router.push('/rule-configs')">规则参数</el-button>
+        <el-button v-if="showRuns" type="primary" @click="router.push('/runs')">投档运行</el-button>
       </div>
     </div>
 
-    <div class="card-block">
+    <div v-if="showRuns" class="card-block">
       <div class="toolbar">
         <strong>最近运行</strong>
         <span class="spacer" />

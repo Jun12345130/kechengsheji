@@ -2,23 +2,32 @@
 
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsOperator
+from accounts.permissions import (
+    ROLE_ADMIN,
+    CanViewImports,
+    CanViewRules,
+    IsImportWriter,
+    IsRuleApprover,
+    IsRuleManager,
+    resolve_role,
+)
 from catalog.models import DataVersion
 from core.exceptions import ApiError
 from core.idempotency import IdempotencyMixin
 
-from .models import DataGeneration, RuleConfig
+from .models import DataGeneration, RuleChangeLog, RuleConfig
 from .services import (
     DEFAULT_CITY_CONTROL_LINE,
     DEFAULT_TIER_GAP,
     generate_data,
     generation_payload,
-    resolve_rule_values,
     rule_config_payload,
+    resolve_rule_values,
 )
 
 
@@ -87,7 +96,7 @@ def _resolve_version(raw_id, errors, allow_latest=True):
 
 
 class DataGenerationCreateView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsImportWriter]
 
     def post(self, request, *args, **kwargs):
         return self._idempotent(self._handle_post, request, *args, **kwargs)
@@ -150,6 +159,12 @@ class DataGenerationCreateView(IdempotencyMixin, APIView):
                 message='当前数据版本已锁定，不可生成数据',
                 status_code=409,
             )
+        if version.data_frozen:
+            raise ApiError(
+                code='DATA_FROZEN',
+                message='当前数据版本数据已冻结，不可生成数据；如需修改请先申请解冻',
+                status_code=409,
+            )
         if version.is_derived:
             raise ApiError(
                 code='DERIVED_VERSION_READ_ONLY',
@@ -180,7 +195,7 @@ class DataGenerationCreateView(IdempotencyMixin, APIView):
 
 
 class DataGenerationDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewImports]
 
     def get(self, request, pk):
         generation = DataGeneration.objects.filter(pk=pk).first()
@@ -208,13 +223,105 @@ def _parse_rule_input(data, errors):
     return city_control_line, g1_mode, first_tier_line, tier_gap
 
 
+def _json_number(value):
+    if value is None:
+        return None
+    return float(value)
+
+
+def _effective_rule_snapshot(config, version):
+    """把当前生效规则整理成可写入审计日志的 JSON。"""
+    if config is None:
+        return {
+            'city_control_line': float(DEFAULT_CITY_CONTROL_LINE),
+            'g1_mode': 'top10_percent',
+            'first_tier_line': None,
+            'g1_rank': None,
+            'student_count': 0,
+            'tier_gap': DEFAULT_TIER_GAP,
+            'tier_lines': [],
+        }
+    payload = rule_config_payload(version, config)
+    return {
+        'city_control_line': payload['city_control_line'],
+        'g1_mode': payload['g1_mode'],
+        'first_tier_line': payload['first_tier_line'],
+        'g1_rank': payload['g1_rank'],
+        'student_count': payload['student_count'],
+        'tier_gap': payload['tier_gap'],
+        'tier_lines': payload['tier_lines'],
+    }
+
+
+def _result_snapshot(result):
+    return {
+        'city_control_line': result['city_control_line'],
+        'g1_mode': result['g1_mode'],
+        'first_tier_line': result['first_tier_line'],
+        'g1_rank': result['g1_rank'],
+        'student_count': result['student_count'],
+        'tier_gap': result['tier_gap'],
+        'tier_lines': result['tier_lines'],
+    }
+
+
+def _rule_log_payload(log):
+    return {
+        'id': log.id,
+        'data_version_id': log.data_version_id,
+        'action': log.action,
+        'action_label': log.get_action_display(),
+        'operator': log.operator.username if log.operator_id else None,
+        'reviewer': log.reviewer.username if log.reviewer_id else None,
+        'note': log.note,
+        'before': log.before,
+        'after': log.after,
+        'created_at': log.created_at,
+    }
+
+
+def _pending_fields_from_result(result):
+    return {
+        'pending_city_control_line': Decimal(str(result['city_control_line'])),
+        'pending_g1_mode': result['g1_mode'],
+        'pending_first_tier_line': (
+            Decimal(str(result['first_tier_line']))
+            if result['first_tier_line'] is not None
+            else None
+        ),
+        'pending_g1_rank': result['g1_rank'],
+        'pending_student_count': result['student_count'],
+        'pending_tier_gap': result['tier_gap'],
+        'pending_tier_lines': result['tier_lines'],
+    }
+
+
+def _apply_pending_to_effective(config):
+    config.city_control_line = config.pending_city_control_line
+    config.g1_mode = config.pending_g1_mode
+    config.first_tier_line = config.pending_first_tier_line
+    config.g1_rank = config.pending_g1_rank
+    config.student_count = config.pending_student_count
+    config.tier_gap = config.pending_tier_gap
+
+
+def _clear_pending_fields(config):
+    config.pending_city_control_line = None
+    config.pending_g1_mode = None
+    config.pending_first_tier_line = None
+    config.pending_g1_rank = None
+    config.pending_student_count = None
+    config.pending_tier_gap = None
+    config.pending_tier_lines = None
+
+
 class RuleConfigCurrentView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRules]
 
     def get_permissions(self):
         if self.request.method == 'PUT':
-            return [IsAuthenticated(), IsOperator()]
-        return [IsAuthenticated()]
+            return [IsAuthenticated(), IsRuleManager()]
+        return [IsAuthenticated(), CanViewRules()]
 
     def get(self, request):
         errors = {}
@@ -241,29 +348,90 @@ class RuleConfigCurrentView(IdempotencyMixin, APIView):
                 message='当前数据版本已锁定，不可修改规则参数',
                 status_code=409,
             )
-
         result = resolve_rule_values(city_control_line, g1_mode, first_tier_line, tier_gap, version)
-        config, _ = RuleConfig.objects.update_or_create(
-            data_version=version,
-            defaults={
+        config = RuleConfig.objects.filter(data_version=version).first()
+        before = _effective_rule_snapshot(config, version)
+        after = _result_snapshot(result)
+        now = timezone.now()
+        role = resolve_role(request.user)
+
+        if role == ROLE_ADMIN:
+            # 超级管理员直接保存：立即生效并视为已审批（留审计日志）。
+            defaults = {
                 'city_control_line': city_control_line,
                 'g1_mode': g1_mode,
-                'first_tier_line': Decimal(str(result['first_tier_line']))
-                if result['first_tier_line'] is not None
-                else None,
+                'first_tier_line': (
+                    Decimal(str(result['first_tier_line']))
+                    if result['first_tier_line'] is not None
+                    else None
+                ),
                 'g1_rank': result['g1_rank'],
                 'student_count': result['student_count'],
                 'tier_gap': tier_gap,
-            },
+                'approval_status': RuleConfig.APPROVAL_APPROVED,
+                'has_approved': True,
+                'submitted_by': request.user,
+                'submitted_at': now,
+                'reviewed_by': request.user,
+                'reviewed_at': now,
+                'review_note': '管理员直接保存并生效',
+                'updated_by': request.user,
+            }
+            config, _ = RuleConfig.objects.update_or_create(
+                data_version=version, defaults=defaults
+            )
+            _clear_pending_fields(config)
+            config.save()
+            RuleChangeLog.objects.create(
+                data_version=version,
+                action=RuleChangeLog.ACTION_SAVE,
+                operator=request.user,
+                reviewer=request.user,
+                note='管理员直接保存并生效',
+                before=before,
+                after=after,
+            )
+            payload = rule_config_payload(version, config)
+            payload['direct_saved'] = True
+            return Response(payload)
+
+        # rule_manager：只写入待审批值，生效规则保持不变。
+        pending = _pending_fields_from_result(result)
+        if config is None:
+            config = RuleConfig(
+                data_version=version,
+                approval_status=RuleConfig.APPROVAL_PENDING,
+                has_approved=False,
+                city_control_line=DEFAULT_CITY_CONTROL_LINE,
+                g1_mode=RuleConfig.G1_MODE_TOP10,
+                tier_gap=DEFAULT_TIER_GAP,
+                student_count=0,
+            )
+        config.approval_status = RuleConfig.APPROVAL_PENDING
+        config.submitted_by = request.user
+        config.submitted_at = now
+        config.reviewed_by = None
+        config.reviewed_at = None
+        config.review_note = ''
+        config.updated_by = request.user
+        for field, value in pending.items():
+            setattr(config, field, value)
+        config.save()
+        RuleChangeLog.objects.create(
+            data_version=version,
+            action=RuleChangeLog.ACTION_SUBMIT,
+            operator=request.user,
+            note='规则管理员提交审批',
+            before=before,
+            after=after,
         )
-        payload = {key: value for key, value in result.items() if not key.startswith('_')}
-        payload['id'] = config.id
-        payload['data_version_id'] = version.id
+        payload = rule_config_payload(version, config)
+        payload['submitted'] = True
         return Response(payload)
 
 
 class RuleConfigPreviewView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRules]
 
     def post(self, request):
         data = request.data
@@ -282,3 +450,100 @@ class RuleConfigPreviewView(APIView):
         result = resolve_rule_values(city_control_line, g1_mode, first_tier_line, tier_gap, version)
         result.pop('_g1_decimal', None)
         return Response(result)
+
+
+class RuleConfigReviewView(IdempotencyMixin, APIView):
+    """超级管理员审批规则管理员的待审批规则：approve / reject。"""
+
+    permission_classes = [IsAuthenticated, IsRuleApprover]
+
+    def post(self, request, *args, **kwargs):
+        return self._idempotent(self._handle_post, request, *args, **kwargs)
+
+    def _handle_post(self, request):
+        data = request.data or {}
+        errors = {}
+        version = _resolve_version(data.get('data_version_id'), errors, allow_latest=False)
+        decision = (data.get('decision') or '').strip()
+        if decision not in ('approve', 'reject'):
+            errors['decision'] = ['只能是 approve 或 reject']
+        note = (data.get('note') or '').strip()
+        if len(note) > 200:
+            errors['note'] = ['不能超过 200 个字符']
+        if errors:
+            _raise_validation(errors)
+
+        if version.status == DataVersion.STATUS_LOCKED:
+            raise ApiError(
+                code='DATA_VERSION_LOCKED',
+                message='当前数据版本已锁定，不可审批规则',
+                status_code=409,
+            )
+        config = RuleConfig.objects.filter(data_version=version).first()
+        if (
+            config is None
+            or config.approval_status != RuleConfig.APPROVAL_PENDING
+            or config.pending_city_control_line is None
+        ):
+            raise ApiError(
+                code='NO_PENDING_RULE',
+                message='当前没有待审批的规则修改',
+                status_code=409,
+            )
+
+        before = _effective_rule_snapshot(config, version)
+        pending_snapshot = rule_config_payload(version, config)['pending']
+        now = timezone.now()
+        if decision == 'approve':
+            _apply_pending_to_effective(config)
+            _clear_pending_fields(config)
+            config.approval_status = RuleConfig.APPROVAL_APPROVED
+            config.has_approved = True
+            config.review_note = note or '审批通过'
+            config.reviewed_by = request.user
+            config.reviewed_at = now
+            config.updated_by = request.user
+            config.save()
+            action = RuleChangeLog.ACTION_APPROVE
+            log_note = note or '审批通过'
+        else:
+            config.approval_status = RuleConfig.APPROVAL_REJECTED
+            config.review_note = note or '已驳回'
+            config.reviewed_by = request.user
+            config.reviewed_at = now
+            config.updated_by = request.user
+            config.save()
+            action = RuleChangeLog.ACTION_REJECT
+            log_note = note or '已驳回'
+
+        RuleChangeLog.objects.create(
+            data_version=version,
+            action=action,
+            operator=config.submitted_by or request.user,
+            reviewer=request.user,
+            note=log_note,
+            before=before,
+            after=pending_snapshot,
+        )
+        payload = rule_config_payload(version, config)
+        payload['decision'] = decision
+        return Response(payload)
+
+
+class RuleChangeLogListView(APIView):
+    permission_classes = [IsAuthenticated, CanViewRules]
+
+    def get(self, request):
+        errors = {}
+        version = _resolve_version(request.query_params.get('data_version_id'), errors)
+        if errors:
+            _raise_validation(errors)
+        queryset = RuleChangeLog.objects.filter(data_version=version).select_related(
+            'operator', 'reviewer'
+        )
+        return Response(
+            {
+                'count': queryset.count(),
+                'results': [_rule_log_payload(log) for log in queryset[:200]],
+            }
+        )

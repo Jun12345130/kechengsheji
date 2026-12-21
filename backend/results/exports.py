@@ -7,6 +7,7 @@ from decimal import Decimal
 from django.http import HttpResponse
 
 from core.exceptions import ApiError
+from core.masking import mask_name, mask_student_no
 from runs.models import AdmissionResult, PlanBalance, TransferRecord
 
 from . import services
@@ -58,7 +59,7 @@ def _csv_response(filename, header, rows):
     return response
 
 
-def export_students(run, params):
+def export_students(run, params, mask_viewer=False):
     qs = services.student_queryset(run, params)
     admissions = {
         row.student_id: row
@@ -69,8 +70,8 @@ def export_students(run, params):
         admission = admissions.get(student.id)
         rows.append(
             [
-                student.student_no,
-                student.name,
+                mask_student_no(student.student_no) if mask_viewer else student.student_no,
+                mask_name(student.name) if mask_viewer else student.name,
                 student.junior_school.name,
                 _score_text(student.total_score),
                 student.tie_break_no,
@@ -83,7 +84,7 @@ def export_students(run, params):
     return _csv_response(f'students_run{run.id}.csv', STUDENT_HEADER, rows)
 
 
-def export_plans(run, params):
+def export_plans(run, params, mask_viewer=False):
     qs = services.plan_queryset(run, params)
     plans = list(qs)
     balances = {
@@ -114,7 +115,7 @@ def export_plans(run, params):
     return _csv_response(f'plans_run{run.id}.csv', PLAN_HEADER, rows)
 
 
-def export_transfers(run, params):
+def export_transfers(run, params, mask_viewer=False):
     errors = {}
     batch = services._int_param(params, 'batch', errors, minimum=1, maximum=4)
     services._raise_validation(errors)
@@ -135,7 +136,7 @@ def export_transfers(run, params):
     return _csv_response(f'transfers_run{run.id}.csv', TRANSFER_HEADER, rows)
 
 
-def export_stats(run, params):
+def export_stats(run, params, mask_viewer=False):
     stats = services.build_stats(run)
     rows = []
     for key, value in stats['overview'].items():
@@ -161,7 +162,7 @@ EXPORTERS = {
 }
 
 
-def export_csv(run, export_type, params):
+def export_csv(run, export_type, params, mask_viewer=False):
     if export_type not in EXPORTERS:
         raise ApiError(
             code='VALIDATION_ERROR',
@@ -177,4 +178,4 @@ def export_csv(run, export_type, params):
             status_code=400,
             field_errors={'format': ['仅支持 csv']},
         )
-    return EXPORTERS[export_type](run, params)
+    return EXPORTERS[export_type](run, params, mask_viewer=mask_viewer)

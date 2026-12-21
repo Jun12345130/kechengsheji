@@ -4,9 +4,11 @@ import { ElMessage } from 'element-plus'
 
 import { dataVersionApi } from '@/api'
 import { useAppStore } from '@/stores/app'
+import { useSessionStore } from '@/stores/session'
 import EnumTag from './EnumTag.vue'
 
 const app = useAppStore()
+const session = useSessionStore()
 const versions = ref([])
 const loading = ref(false)
 
@@ -25,8 +27,9 @@ async function loadVersions() {
 onMounted(async () => {
   await loadVersions()
   if (app.currentDataVersionId && !app.currentDataVersion) {
+    const fallback = versions.value.find((item) => item.id === app.currentDataVersionId) || null
     try {
-      await app.loadCurrentVersion()
+      await app.loadCurrentVersion(fallback)
     } catch (error) {
       if (!error?.isNotFound) ElMessage.error(error.message || '当前数据版本加载失败')
     }
@@ -39,14 +42,23 @@ watch(
 )
 
 async function handleChange(id) {
+  const fallback = versions.value.find((item) => item.id === id) || null
   try {
-    await app.setCurrentVersion(id)
+    await app.setCurrentVersion(id, fallback)
   } catch (error) {
     ElMessage.error(error.message || '切换数据版本失败')
   }
 }
 
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
+const frozen = computed(() => Boolean(app.currentDataVersion?.data_frozen))
+
+function versionLabel(item) {
+  if (item.student_count !== undefined && item.student_count !== null) {
+    return `${item.version_no}（${item.student_count} 名考生）`
+  }
+  return `${item.version_no}（${item.year ?? '—'}）`
+}
 </script>
 
 <template>
@@ -65,7 +77,7 @@ const locked = computed(() => app.currentDataVersion?.status === 'locked')
       <el-option
         v-for="item in versions"
         :key="item.id"
-        :label="`${item.version_no}（${item.student_count ?? 0} 名考生）`"
+        :label="versionLabel(item)"
         :value="item.id"
       />
     </el-select>
@@ -80,7 +92,8 @@ const locked = computed(() => app.currentDataVersion?.status === 'locked')
       </el-tag>
     </el-tooltip>
     <el-tag v-if="locked" type="warning" effect="plain" size="small">已锁定，只读</el-tag>
-    <router-link to="/data-versions" class="nowrap">管理版本</router-link>
+    <el-tag v-if="frozen" type="info" effect="plain" size="small">数据已冻结</el-tag>
+    <router-link v-if="session.user" to="/data-versions" class="nowrap">管理版本</router-link>
   </div>
 </template>
 

@@ -1,4 +1,4 @@
-"""认证接口与判定规则测试。"""
+"""认证接口、五角色权限类与角色矩阵测试。"""
 
 from django.contrib.auth.models import Group, User
 from django.test import override_settings
@@ -7,13 +7,25 @@ from rest_framework.response import Response
 from rest_framework.test import APITestCase
 from rest_framework.views import APIView
 
-from .permissions import IsOperator
+from .permissions import (
+    ROLE_ADMIN,
+    ROLE_DATA_ADMIN,
+    ROLE_GROUP_NAMES,
+    ROLE_RUN_MANAGER,
+    ROLE_RULE_MANAGER,
+    ROLE_VIEWER,
+    IsOperator,
+    IsRuleApprover,
+    IsRunManager,
+    permissions_for_role,
+    resolve_role,
+)
 
 TEST_PASSWORD = 'Course@2026test'
 
 
 class OperatorOnlyView(APIView):
-    """仅用于测试权限类的临时视图，不进入生产 URLConf。"""
+    """兼容别名 IsOperator（等价投档管理员写权限），不进入生产 URLConf。"""
 
     permission_classes = [IsOperator]
 
@@ -21,42 +33,86 @@ class OperatorOnlyView(APIView):
         return Response({'ok': True})
 
 
+class ApproverOnlyView(APIView):
+    permission_classes = [IsRuleApprover]
+
+    def get(self, request):
+        return Response({'ok': True})
+
+
+class RunManagerOnlyView(APIView):
+    permission_classes = [IsRunManager]
+
+    def get(self, request):
+        return Response({'ok': True})
+
+
 urlpatterns = [
     path('protected/', OperatorOnlyView.as_view()),
+    path('approve-only/', ApproverOnlyView.as_view()),
+    path('run-only/', RunManagerOnlyView.as_view()),
 ]
 
 
 class AuthApiTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
-        viewer_group = Group.objects.create(name='viewer')
-        cls.operator = User.objects.create_user('operator', password=TEST_PASSWORD)
-        cls.operator.groups.add(operator_group)
+        cls.groups = {
+            name: Group.objects.create(name=name) for name in ROLE_GROUP_NAMES
+        }
+        cls.admin = User.objects.create_superuser(
+            'admin', password=TEST_PASSWORD, email='admin@example.com'
+        )
+        cls.admin.groups.add(cls.groups[ROLE_ADMIN])
         cls.viewer = User.objects.create_user('viewer', password=TEST_PASSWORD)
-        cls.viewer.groups.add(viewer_group)
+        cls.viewer.groups.add(cls.groups[ROLE_VIEWER])
+        cls.data_admin = User.objects.create_user('data_admin', password=TEST_PASSWORD)
+        cls.data_admin.groups.add(cls.groups[ROLE_DATA_ADMIN])
+        cls.rule_manager = User.objects.create_user('rule_manager', password=TEST_PASSWORD)
+        cls.rule_manager.groups.add(cls.groups[ROLE_RULE_MANAGER])
+        cls.run_manager = User.objects.create_user('run_manager', password=TEST_PASSWORD)
+        cls.run_manager.groups.add(cls.groups[ROLE_RUN_MANAGER])
 
-    def login(self, username='operator', password=TEST_PASSWORD):
+    def login(self, username='admin', password=TEST_PASSWORD):
         return self.client.post(
             '/api/auth/login/',
             {'username': username, 'password': password},
             format='json',
         )
 
-    def test_login_success_returns_user_and_token(self):
+    def test_login_success_returns_user_role_and_permissions(self):
         response = self.login()
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(
-            body['user'],
-            {'id': self.operator.id, 'username': 'operator', 'role': 'operator'},
-        )
+        user = body['user']
+        self.assertEqual(user['id'], self.admin.id)
+        self.assertEqual(user['username'], 'admin')
+        self.assertEqual(user['role'], ROLE_ADMIN)
+        self.assertEqual(user['role_label'], '超级管理员')
+        self.assertTrue(user['is_staff'])
+        self.assertTrue(user['is_superuser'])
+        self.assertTrue(user['permissions']['can_approve_rules'])
+        self.assertTrue(user['permissions']['can_manage_runs'])
+        self.assertTrue(user['permissions']['can_delete_version'])
         self.assertTrue(body['token'])
 
-    def test_login_viewer_gets_viewer_role(self):
-        response = self.login('viewer')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['user']['role'], 'viewer')
+    def test_each_role_logs_in_with_its_role(self):
+        expected = {
+            'viewer': ROLE_VIEWER,
+            'data_admin': ROLE_DATA_ADMIN,
+            'rule_manager': ROLE_RULE_MANAGER,
+            'run_manager': ROLE_RUN_MANAGER,
+        }
+        for username, role in expected.items():
+            with self.subTest(username=username):
+                response = self.login(username)
+                self.assertEqual(response.status_code, 200)
+                body = response.json()['user']
+                self.assertEqual(body['role'], role)
+                self.assertEqual(
+                    body['permissions'],
+                    permissions_for_role(role),
+                )
 
     def test_login_wrong_password(self):
         response = self.login(password='wrong-password-1')
@@ -102,15 +158,18 @@ class AuthApiTests(APITestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['code'], 'UNAUTHENTICATED')
 
-    def test_me_with_token(self):
-        token = self.login().json()['token']
+    def test_me_with_token_returns_role_and_permissions(self):
+        token = self.login('data_admin').json()['token']
         self.client.credentials(HTTP_AUTHORIZATION=f'Token {token}')
         response = self.client.get('/api/auth/me/')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {'id': self.operator.id, 'username': 'operator', 'role': 'operator'},
-        )
+        body = response.json()
+        self.assertEqual(body['id'], self.data_admin.id)
+        self.assertEqual(body['username'], 'data_admin')
+        self.assertEqual(body['role'], ROLE_DATA_ADMIN)
+        self.assertEqual(body['permissions'], permissions_for_role(ROLE_DATA_ADMIN))
+        self.assertTrue(body['permissions']['can_freeze_data'])
+        self.assertFalse(body['permissions']['can_save_rules'])
 
     def test_logout_invalidates_token(self):
         token = self.login().json()['token']
@@ -129,30 +188,107 @@ class AuthApiTests(APITestCase):
         self.assertEqual(len(trace_ids), 5)
 
 
-@override_settings(ROOT_URLCONF=__name__)
-class IsOperatorTests(APITestCase):
+class RolePermissionTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
-        viewer_group = Group.objects.create(name='viewer')
-        cls.operator = User.objects.create_user('op-user', password=TEST_PASSWORD)
-        cls.operator.groups.add(operator_group)
-        cls.viewer = User.objects.create_user('viewer-user', password=TEST_PASSWORD)
-        cls.viewer.groups.add(viewer_group)
+        cls.groups = {
+            name: Group.objects.create(name=name) for name in ROLE_GROUP_NAMES
+        }
+        cls.users = {}
+        for role in ROLE_GROUP_NAMES:
+            username = f'user-{role}'
+            user = User.objects.create_user(username, password=TEST_PASSWORD)
+            user.groups.add(cls.groups[role])
+            cls.users[role] = user
         cls.no_group = User.objects.create_user('no-group-user', password=TEST_PASSWORD)
 
-    def test_operator_allowed(self):
-        self.client.force_authenticate(self.operator)
-        self.assertEqual(self.client.get('/protected/').status_code, 200)
+    def test_role_priority_and_superuser(self):
+        multi = User.objects.create_user('multi-role', password=TEST_PASSWORD)
+        multi.groups.add(self.groups[ROLE_VIEWER], self.groups[ROLE_RUN_MANAGER])
+        self.assertEqual(resolve_role(multi), ROLE_RUN_MANAGER)
 
-    def test_viewer_denied(self):
-        self.client.force_authenticate(self.viewer)
-        response = self.client.get('/protected/')
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()['code'], 'PERMISSION_DENIED')
+        admin = User.objects.create_superuser('super-user', password=TEST_PASSWORD)
+        self.assertEqual(resolve_role(admin), ROLE_ADMIN)
+        self.assertEqual(resolve_role(self.no_group), '')
+        self.assertEqual(resolve_role(None), '')
 
-    def test_user_without_group_denied(self):
+    def test_permissions_for_role_matrix(self):
+        admin = permissions_for_role(ROLE_ADMIN)
+        viewer = permissions_for_role(ROLE_VIEWER)
+        data_admin = permissions_for_role(ROLE_DATA_ADMIN)
+        rule_manager = permissions_for_role(ROLE_RULE_MANAGER)
+        run_manager = permissions_for_role(ROLE_RUN_MANAGER)
+
+        # 五角色读权限隔离
+        self.assertTrue(all(viewer[k] for k in (
+            'can_view_basic_data', 'can_view_rules', 'can_view_runs',
+            'can_view_results', 'can_view_versions', 'can_view_imports',
+        )))
+        self.assertFalse(viewer['can_write_basic_data'])
+        self.assertFalse(viewer['can_manage_runs'])
+        self.assertFalse(viewer['can_save_rules'])
+        self.assertFalse(viewer['can_freeze_data'])
+        self.assertFalse(viewer['can_delete_version'])
+
+        self.assertTrue(data_admin['can_write_basic_data'])
+        self.assertTrue(data_admin['can_write_imports'])
+        self.assertTrue(data_admin['can_freeze_data'])
+        self.assertTrue(data_admin['can_manage_versions'])
+        self.assertFalse(data_admin['can_view_rules'])
+        self.assertFalse(data_admin['can_view_runs'])
+        self.assertFalse(data_admin['can_view_results'])
+        self.assertFalse(data_admin['can_delete_version'])
+        self.assertFalse(data_admin['can_approve_rules'])
+
+        self.assertTrue(rule_manager['can_view_rules'])
+        self.assertTrue(rule_manager['can_save_rules'])
+        self.assertTrue(rule_manager['can_view_versions'])
+        self.assertFalse(rule_manager['can_view_basic_data'])
+        self.assertFalse(rule_manager['can_view_imports'])
+        self.assertFalse(rule_manager['can_view_runs'])
+        self.assertFalse(rule_manager['can_approve_rules'])
+
+        self.assertTrue(run_manager['can_view_basic_data'])
+        self.assertTrue(run_manager['can_view_rules'])
+        self.assertTrue(run_manager['can_view_runs'])
+        self.assertTrue(run_manager['can_manage_runs'])
+        self.assertTrue(run_manager['can_view_results'])
+        self.assertFalse(run_manager['can_write_basic_data'])
+        self.assertFalse(run_manager['can_save_rules'])
+        self.assertFalse(run_manager['can_view_imports'])
+        self.assertFalse(run_manager['can_approve_rules'])
+
+        self.assertTrue(all(admin[k] for k in admin if k.startswith('can_')))
+
+    @override_settings(ROOT_URLCONF=__name__)
+    def test_is_operator_alias_is_run_manager_write(self):
+        allowed = [ROLE_ADMIN, ROLE_RUN_MANAGER]
+        for role, user in self.users.items():
+            self.client.force_authenticate(user)
+            response = self.client.get('/protected/')
+            self.assertEqual(
+                response.status_code,
+                200 if role in allowed else 403,
+                f'role={role}',
+            )
         self.client.force_authenticate(self.no_group)
         response = self.client.get('/protected/')
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['code'], 'PERMISSION_DENIED')
+
+    @override_settings(ROOT_URLCONF=__name__)
+    def test_rule_approver_only_admin(self):
+        for role, user in self.users.items():
+            self.client.force_authenticate(user)
+            response = self.client.get('/approve-only/')
+            self.assertEqual(response.status_code, 200 if role == ROLE_ADMIN else 403)
+
+    @override_settings(ROOT_URLCONF=__name__)
+    def test_run_manager_only_admin_or_run_manager(self):
+        for role, user in self.users.items():
+            self.client.force_authenticate(user)
+            response = self.client.get('/run-only/')
+            self.assertEqual(
+                response.status_code,
+                200 if role in (ROLE_ADMIN, ROLE_RUN_MANAGER) else 403,
+            )

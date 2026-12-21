@@ -31,6 +31,7 @@ from .models import (
     PlanBalance,
     Run,
     RunBatch,
+    RunDeletionLog,
     TransferRecord,
 )
 from .precheck import build_precheck
@@ -49,14 +50,16 @@ class RunsTestBase(APITestCase):
 
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         viewer_group = Group.objects.create(name='viewer')
         cls.operator = User.objects.create_user('run-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)
         cls.viewer = User.objects.create_user('run-viewer', password=TEST_PASSWORD)
         cls.viewer.groups.add(viewer_group)
 
-        cls.version = DataVersion.objects.create(version_no='v-run-01', year=2026)
+        cls.version = DataVersion.objects.create(
+            version_no='v-run-01', year=2026, data_frozen=True
+        )
         RuleConfig.objects.create(
             data_version=cls.version,
             city_control_line=Decimal('400'),
@@ -963,6 +966,20 @@ class RunReportingApiTest(RunsTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['count'], 2)
 
+    def test_viewer_events_are_masked(self):
+        run = self._executed_run()
+        self.auth(self.viewer)
+        response = self.client.get(f'/api/runs/{run.id}/events/?event_type=admit')
+        self.assertEqual(response.status_code, 200, response.data)
+        row = response.data['results'][0]
+        self.assertIn('****', row['student_no'])
+        self.assertNotIn('S001', row['message'])
+        # admin 仍然看到完整考生编号
+        self.auth(self.operator)
+        admin_response = self.client.get(f'/api/runs/{run.id}/events/?event_type=admit')
+        self.assertEqual(admin_response.status_code, 200)
+        self.assertIn('S00', admin_response.data['results'][0]['student_no'])
+
     def test_v140_events_invalid_type_returns_400(self):
         run = self.make_run()
         self.auth()
@@ -999,3 +1016,53 @@ class RunReportingApiTest(RunsTestBase):
         failed = {check['code'] for check in report['checks'] if not check['passed']}
         self.assertIn('BALANCE_EQUATION', failed)
         self.assertFalse(report['passed'])
+
+
+class RunDeletionApiTest(RunsTestBase):
+    """遗漏点 7：仅超级管理员可删除终态运行，并留下 RunDeletionLog 操作记录。"""
+
+    def test_admin_deletes_finished_run_and_writes_log(self):
+        run = self.make_run(status=Run.STATUS_SUCCEEDED)
+        run_id = run.id
+        self.auth()
+        response = self.client.delete(
+            f'/api/runs/{run_id}/', {'reason': '清理测试运行'}, format='json'
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['deleted'])
+        self.assertFalse(Run.objects.filter(pk=run_id).exists())
+        log = RunDeletionLog.objects.get(run_id=run_id)
+        self.assertEqual(log.run_no, run.run_no)
+        self.assertEqual(log.reason, '清理测试运行')
+        self.assertEqual(log.deleted_by_id, self.operator.id)
+        self.assertEqual(log.status, Run.STATUS_SUCCEEDED)
+
+    def test_delete_running_run_rejected(self):
+        run = self.make_run(status=Run.STATUS_RUNNING)
+        self.auth()
+        response = self.client.delete(f'/api/runs/{run.id}/', {'reason': '尝试删除'}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'RUN_NOT_DELETABLE')
+        self.assertTrue(Run.objects.filter(pk=run.id).exists())
+        self.assertFalse(RunDeletionLog.objects.filter(run_id=run.id).exists())
+
+    def test_viewer_cannot_delete_run(self):
+        run = self.make_run(status=Run.STATUS_SUCCEEDED)
+        self.auth(self.viewer)
+        response = self.client.delete(f'/api/runs/{run.id}/', {'reason': '只读'}, format='json')
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Run.objects.filter(pk=run.id).exists())
+
+    def test_deletion_logs_admin_only(self):
+        run = self.make_run(status=Run.STATUS_FAILED)
+        self.auth(self.operator)
+        self.client.delete(f'/api/runs/{run.id}/', {'reason': '失败清理'}, format='json')
+        response = self.client.get('/api/runs/deletion-logs/')
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(response.data['count'], 1)
+        row = response.data['results'][0]
+        self.assertEqual(row['run_no'], run.run_no)
+        self.assertEqual(row['deleted_by'], self.operator.username)
+        self.auth(self.viewer)
+        denied = self.client.get('/api/runs/deletion-logs/')
+        self.assertEqual(denied.status_code, 403)

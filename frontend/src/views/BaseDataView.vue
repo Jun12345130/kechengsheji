@@ -9,7 +9,7 @@ import { usePagedList } from '@/composables/usePagedList'
 import { useAppStore } from '@/stores/app'
 import { useMetaStore } from '@/stores/meta'
 import { useSessionStore } from '@/stores/session'
-import { displayNoneIfNil, displayValue } from '@/utils/format'
+import { displayNoneIfNil, displayValue, formatDateTime } from '@/utils/format'
 import { showError } from '@/utils/feedback'
 import EnumTag from '@/components/EnumTag.vue'
 import ErrorBlock from '@/components/ErrorBlock.vue'
@@ -22,6 +22,7 @@ const config = getEntityConfig(entity)
 const app = useAppStore()
 const meta = useMetaStore()
 const session = useSessionStore()
+const isStudent = entity === 'students'
 
 const initialFilters = { ordering: config.defaultOrdering, data_version_id: app.currentDataVersionId || '' }
 config.filters.forEach((field) => {
@@ -43,8 +44,15 @@ const { rows, total, loading, error, page, pageSize, filters, load, onPageChange
 )
 
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
-const readonly = computed(() => !session.isOperator || locked.value)
-const readonlyTip = computed(() => (!session.isOperator ? '只读账号无写权限' : '当前数据版本已锁定，请复制新版本'))
+const frozen = computed(() => Boolean(app.currentDataVersion?.data_frozen))
+const canWrite = computed(() => session.can('can_write_basic_data'))
+const readonly = computed(() => !canWrite.value || locked.value || frozen.value)
+const readonlyTip = computed(() => {
+  if (!canWrite.value) return '当前角色不能修改基础数据'
+  if (locked.value) return '当前数据版本已锁定，请复制新版本'
+  if (frozen.value) return '数据已冻结，请先申请解冻并经管理员审批'
+  return ''
+})
 
 const optionsError = ref(null)
 const studentOptions = ref([])
@@ -53,8 +61,18 @@ const studentLoading = ref(false)
 const dialog = reactive({ visible: false, mode: 'create', saving: false, rowId: null })
 const formRef = ref(null)
 const form = reactive({})
+const changeReason = ref('')
 const fieldErrors = ref({})
 const deletingId = ref(null)
+
+const historyDialog = reactive({
+  visible: false,
+  loading: false,
+  row: null,
+  rows: [],
+  total: 0,
+  error: null,
+})
 
 const planSelectOptions = computed(() => {
   const all = meta.options.plans || []
@@ -229,6 +247,7 @@ function resetForm() {
       form[field.prop] = ''
     }
   })
+  changeReason.value = ''
 }
 
 function openCreate() {
@@ -253,6 +272,7 @@ function openEdit(row) {
   }
   dialog.mode = 'edit'
   dialog.rowId = row.id
+  changeReason.value = ''
   fieldErrors.value = {}
   dialog.visible = true
   formRef.value?.clearValidate?.()
@@ -298,6 +318,9 @@ async function submitForm() {
 
   // 六类基础数据的写入都必须显式带上所选版本，否则后端会落到“最新版本”。
   payload.data_version_id = app.currentDataVersionId
+  if (isStudent) {
+    payload.change_reason = changeReason.value.trim()
+  }
 
   // 招生计划年份由数据版本派生，页面不再单独填写（契约 §2.5）。
   if (entity === 'plans') {
@@ -336,18 +359,38 @@ async function submitForm() {
 
 async function handleDelete(row) {
   if (readonly.value || deletingId.value) return
-  try {
-    await ElMessageBox.confirm(`确认删除该${config.title}？删除后不可恢复。`, '二次确认', {
-      type: 'warning',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
+  let reason = ''
+  if (isStudent) {
+    try {
+      const result = await ElMessageBox.prompt(
+        `确认删除考生「${row.student_no} ${row.name || ''}」？删除后不可恢复；请填写删除原因（会记入修改历史）。`,
+        '删除考生',
+        {
+          type: 'warning',
+          confirmButtonText: '确认删除',
+          cancelButtonText: '取消',
+          inputPlaceholder: '请输入删除原因',
+          inputValidator: (value) => (String(value || '').trim() ? true : '请填写删除原因'),
+        },
+      )
+      reason = String(result.value || '').trim()
+    } catch {
+      return
+    }
+  } else {
+    try {
+      await ElMessageBox.confirm(`确认删除该${config.title}？删除后不可恢复。`, '二次确认', {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
   }
   deletingId.value = row.id
   try {
-    await config.api.remove(row.id)
+    await config.api.remove(row.id, isStudent ? { change_reason: reason } : undefined)
     ElMessage.success('删除成功')
     load()
   } catch (err) {
@@ -357,6 +400,24 @@ async function handleDelete(row) {
     showError(err, '删除失败')
   } finally {
     deletingId.value = null
+  }
+}
+
+async function openHistory(row) {
+  historyDialog.row = row
+  historyDialog.rows = []
+  historyDialog.total = 0
+  historyDialog.error = null
+  historyDialog.visible = true
+  historyDialog.loading = true
+  try {
+    const data = await studentApi.history(row.id, { page: 1, page_size: 100 })
+    historyDialog.rows = data?.results || []
+    historyDialog.total = data?.count ?? historyDialog.rows.length
+  } catch (err) {
+    historyDialog.error = err
+  } finally {
+    historyDialog.loading = false
   }
 }
 </script>
@@ -372,6 +433,22 @@ async function handleDelete(row) {
       v-if="locked"
       title="当前数据版本已锁定，所有编辑入口已禁用。如需修改，请到数据版本页复制新版本。"
       type="warning"
+      :closable="false"
+      show-icon
+      class="card-block"
+    />
+    <el-alert
+      v-else-if="frozen"
+      title="当前数据版本已冻结：基础数据不可修改。如需修改，请由数据管理员在数据版本页申请解冻并经超级管理员审批。"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="card-block"
+    />
+    <el-alert
+      v-if="!canWrite"
+      title="当前角色只读：可以查看与筛选基础数据，界面不提供新增、编辑或删除入口。"
+      type="info"
       :closable="false"
       show-icon
       class="card-block"
@@ -422,7 +499,7 @@ async function handleDelete(row) {
       </el-form>
 
       <div class="toolbar">
-        <el-tooltip :disabled="!readonly" :content="readonlyTip" placement="top">
+        <el-tooltip v-if="canWrite" :disabled="!readonly" :content="readonlyTip" placement="top">
           <span>
             <el-button type="primary" :disabled="readonly" @click="openCreate">新增</el-button>
           </span>
@@ -458,10 +535,25 @@ async function handleDelete(row) {
             <template v-else>{{ displayValue(row[col.prop]) }}</template>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column
+          v-if="canWrite || (isStudent && session.can('can_view_student_history'))"
+          label="操作"
+          :width="isStudent ? 200 : 130"
+          fixed="right"
+        >
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :disabled="readonly" @click="openEdit(row)">编辑</el-button>
             <el-button
+              v-if="isStudent && session.can('can_view_student_history')"
+              link
+              type="info"
+              size="small"
+              @click="openHistory(row)"
+            >
+              修改记录
+            </el-button>
+            <el-button v-if="canWrite" link type="primary" size="small" :disabled="readonly" @click="openEdit(row)">编辑</el-button>
+            <el-button
+              v-if="canWrite"
               link
               type="danger"
               size="small"
@@ -589,11 +681,62 @@ async function handleDelete(row) {
             />
           </el-form-item>
         </template>
+        <el-form-item
+          v-if="isStudent"
+          label="修改原因"
+          :error="fieldErrors.change_reason?.[0]"
+        >
+          <el-input
+            v-model="changeReason"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            :placeholder="dialog.mode === 'create' ? '可选，例如：补录考生信息' : '修改总分/同分序号/公办资格时必填；其他修改建议填写'"
+            @input="clearFieldError('change_reason')"
+          />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button :disabled="dialog.saving" @click="dialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="dialog.saving" @click="submitForm">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="historyDialog.visible"
+      :title="`考生修改记录 · ${historyDialog.row?.student_no || ''} ${historyDialog.row?.name || ''}`"
+      size="760px"
+    >
+      <el-alert
+        title="以下为考生总分、同分序号、公办报考资格的变更留痕（含页面操作与 CSV 导入）；记录不可修改、不可删除。"
+        type="info"
+        :closable="false"
+        show-icon
+        class="mb"
+      />
+      <ErrorBlock v-if="historyDialog.error" :error="historyDialog.error" title="修改记录加载失败" />
+      <el-table v-loading="historyDialog.loading" :data="historyDialog.rows" size="small" border empty-text="暂无修改记录">
+        <el-table-column label="时间" min-width="150">
+          <template #default="{ row }">{{ formatDateTime(row.changed_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="action_label" label="动作" width="80" />
+        <el-table-column prop="field_label" label="字段" width="100" />
+        <el-table-column prop="old_value" label="修改前" width="100">
+          <template #default="{ row }">{{ row.old_value || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="new_value" label="修改后" width="100">
+          <template #default="{ row }">{{ row.new_value || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="原因" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.reason || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="changed_by_name" label="操作人" width="100">
+          <template #default="{ row }">{{ row.changed_by_name || '系统/—' }}</template>
+        </el-table-column>
+        <el-table-column prop="source_label" label="来源" width="110" />
+      </el-table>
+      <div class="muted small" style="margin-top: 8px">共 {{ historyDialog.total }} 条记录</div>
+    </el-drawer>
   </div>
 </template>

@@ -6,11 +6,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsOperator
+from accounts.permissions import CanViewRuns, IsAdmin, IsRunManager
 from catalog.models import Choice, DataVersion, Plan, Student
 from core.exceptions import ApiError
 from core.idempotency import IdempotencyMixin
+from core.masking import mask_for_viewer
 from core.pagination import StandardPagination
+from simulation.models import RuleConfig
 
 from .executor import start_execution
 from .models import (
@@ -18,6 +20,7 @@ from .models import (
     PlanBalance,
     Run,
     RunBatch,
+    RunDeletionLog,
     TransferRecord,
 )
 from .precheck import build_precheck
@@ -141,8 +144,8 @@ class RunListCreateView(IdempotencyMixin, APIView):
 
     def get_permissions(self):
         if self.request.method == 'POST':
-            return [IsAuthenticated(), IsOperator()]
-        return [IsAuthenticated()]
+            return [IsAuthenticated(), IsRunManager()]
+        return [IsAuthenticated(), CanViewRuns()]
 
     def get(self, request):
         errors = {}
@@ -208,6 +211,26 @@ class RunListCreateView(IdempotencyMixin, APIView):
                 status_code=409,
             )
 
+        if not version.data_frozen:
+            raise ApiError(
+                code='DATA_NOT_FROZEN',
+                message='数据尚未冻结：请先由数据管理员确认并冻结数据版本，再创建运行',
+                status_code=409,
+            )
+        rule_config = RuleConfig.objects.filter(data_version=version).first()
+        if rule_config is None or not rule_config.has_approved:
+            raise ApiError(
+                code='RULE_NOT_APPROVED',
+                message='规则参数尚未审批通过：请先由规则管理员提交、超级管理员审批规则后，再创建运行',
+                status_code=409,
+            )
+        if rule_config.approval_status == RuleConfig.APPROVAL_PENDING:
+            raise ApiError(
+                code='RULE_PENDING_APPROVAL',
+                message='规则参数有待审批的修改：请等待超级管理员审批通过或驳回后再创建运行',
+                status_code=409,
+            )
+
         if Run.objects.filter(data_version=version, status__in=Run.ACTIVE_STATUSES).exists():
             raise ApiError(
                 code='RUN_IN_PROGRESS',
@@ -232,17 +255,87 @@ class RunListCreateView(IdempotencyMixin, APIView):
 
 
 class RunDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
+
+    def get_permissions(self):
+        if self.request.method == 'DELETE':
+            return [IsAuthenticated(), IsAdmin()]
+        return [IsAuthenticated(), CanViewRuns()]
 
     def get(self, request, pk):
         return Response(_run_payload(_get_run(pk)))
+
+    def delete(self, request, pk):
+        """超级管理员清理终态运行；只记录审计日志，不级联删除日志。"""
+        reason = str(request.data.get('reason') or request.query_params.get('reason') or '').strip()[:200]
+        with transaction.atomic():
+            run = (
+                Run.objects.select_for_update()
+                .select_related('data_version', 'operator')
+                .filter(pk=pk)
+                .first()
+            )
+            if run is None:
+                raise ApiError(code='NOT_FOUND', message='运行不存在', status_code=404)
+            if run.status not in Run.FINISHED_STATUSES:
+                raise ApiError(
+                    code='RUN_NOT_DELETABLE',
+                    message='仅已结束（已完成/失败/已取消）的运行可以删除；运行中的任务请先取消',
+                    status_code=409,
+                    detail={'run_id': run.id, 'status': run.status},
+                )
+            log = RunDeletionLog.objects.create(
+                run_id=run.id,
+                run_no=run.run_no,
+                data_version_no=run.data_version.version_no,
+                mode=run.mode,
+                status=run.status,
+                total_students=run.total_students,
+                admitted_count=run.admitted_count,
+                operator_name=run.operator.username if run.operator_id else '',
+                reason=reason,
+                deleted_by=request.user,
+            )
+            run_no = run.run_no
+            run.delete()
+        return Response(
+            {'deleted': True, 'run_id': pk, 'run_no': run_no, 'log_id': log.id},
+            status=200,
+        )
+
+
+class RunDeletionLogListView(APIView):
+    """仅超级管理员可见：运行删除审计记录。"""
+
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        rows = RunDeletionLog.objects.select_related('deleted_by').order_by('-deleted_at', '-id')[:200]
+        data = [
+            {
+                'id': row.id,
+                'run_id': row.run_id,
+                'run_no': row.run_no,
+                'data_version_no': row.data_version_no,
+                'mode': row.mode,
+                'status': row.status,
+                'total_students': row.total_students,
+                'admitted_count': row.admitted_count,
+                'operator_name': row.operator_name,
+                'reason': row.reason,
+                'deleted_by': row.deleted_by.username if row.deleted_by_id else None,
+                'deleted_at': row.deleted_at,
+            }
+            for row in rows
+        ]
+        return Response({'count': len(data), 'results': data})
 
 
 # ---------------------------------------------------------------------- 预检/执行/进度/取消
 
 
 class RunPrecheckView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsRunManager]
 
     def post(self, request, pk, *args, **kwargs):
         return self._idempotent(self._handle_post, request, pk, *args, **kwargs)
@@ -268,7 +361,7 @@ class RunPrecheckView(IdempotencyMixin, APIView):
 
 
 class RunExecuteView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsRunManager]
 
     def post(self, request, pk, *args, **kwargs):
         return self._idempotent(self._handle_post, request, pk, *args, **kwargs)
@@ -298,6 +391,12 @@ class RunExecuteView(IdempotencyMixin, APIView):
             raise ApiError(
                 code='PRECHECK_REQUIRED',
                 message='请先完成预检且预检通过后再执行',
+                status_code=409,
+            )
+        if not run.data_version.data_frozen:
+            raise ApiError(
+                code='DATA_NOT_FROZEN',
+                message='数据版本当前未冻结，无法执行投档；请先由数据管理员冻结数据版本',
                 status_code=409,
             )
 
@@ -388,14 +487,14 @@ class RunExecuteView(IdempotencyMixin, APIView):
 
 
 class RunProgressView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
 
     def get(self, request, pk):
         return Response(_progress_payload(_get_run(pk)))
 
 
 class RunCancelView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsRunManager]
 
     def post(self, request, pk, *args, **kwargs):
         return self._idempotent(self._handle_post, request, pk, *args, **kwargs)
@@ -435,7 +534,7 @@ class RunCancelView(IdempotencyMixin, APIView):
 
 
 class RunBalancesView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
     pagination_class = StandardPagination
 
     def get(self, request, pk):
@@ -516,7 +615,7 @@ class RunBalancesView(APIView):
 
 
 class RunTransfersView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
     pagination_class = StandardPagination
 
     def get(self, request, pk):
@@ -563,7 +662,7 @@ class EventPagination(StandardPagination):
 
 
 class RunEventsView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
     pagination_class = EventPagination
 
     def get(self, request, pk):
@@ -633,11 +732,12 @@ class RunEventsView(APIView):
             }
             for row in page
         ]
+        data = mask_for_viewer(data, request)
         return paginator.get_paginated_response(data)
 
 
 class RunReconciliationView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewRuns]
 
     def get(self, request, pk):
         run = _get_run(pk)

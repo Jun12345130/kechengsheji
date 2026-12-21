@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     RunBalancesView,
     RunCancelView,
+    RunDeletionLogListView,
     RunDetailView,
     RunEventsView,
     RunExecuteView,
@@ -15,6 +16,7 @@ from .views import (
 
 urlpatterns = [
     path('runs/', RunListCreateView.as_view(), name='run-list'),
+    path('runs/deletion-logs/', RunDeletionLogListView.as_view(), name='run-deletion-logs'),
     path('runs/<int:pk>/', RunDetailView.as_view(), name='run-detail'),
     path('runs/<int:pk>/precheck/', RunPrecheckView.as_view(), name='run-precheck'),
     path('runs/<int:pk>/execute/', RunExecuteView.as_view(), name='run-execute'),

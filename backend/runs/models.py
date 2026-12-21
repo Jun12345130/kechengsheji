@@ -250,3 +250,37 @@ class ChoiceOutcome(models.Model):
 
     def __str__(self):
         return f'{self.run.run_no}-{self.choice_id}-{self.status}'
+
+
+class RunDeletionLog(models.Model):
+    """超级管理员删除历史运行的审计记录。
+
+    不随 Run 级联删除：Run 被删除后，这条记录仍用于追溯“谁在什么时候删了
+    哪次运行、为什么删”。只记录终态运行，运行中的运行禁止删除。
+    """
+
+    run_id = models.IntegerField(db_index=True, verbose_name='运行 ID')
+    run_no = models.CharField(max_length=32)
+    data_version_no = models.CharField(max_length=64, blank=True, default='')
+    mode = models.CharField(max_length=16, blank=True, default='')
+    status = models.CharField(max_length=16, blank=True, default='')
+    total_students = models.PositiveIntegerField(default=0)
+    admitted_count = models.PositiveIntegerField(default=0)
+    operator_name = models.CharField(max_length=150, blank=True, default='')
+    reason = models.CharField(max_length=200, blank=True, default='')
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    deleted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-deleted_at', '-id']
+        verbose_name = '运行删除记录'
+        verbose_name_plural = '运行删除记录'
+
+    def __str__(self):
+        return f'{self.run_no}（删除于 {self.deleted_at}）'

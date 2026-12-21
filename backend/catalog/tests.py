@@ -27,7 +27,7 @@ class CatalogApiTestBase(APITestCase):
 
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         viewer_group = Group.objects.create(name='viewer')
         cls.operator = User.objects.create_user('catalog-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)
@@ -289,7 +289,7 @@ class WriteWithoutVersionTests(APITestCase):
 
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         cls.operator = User.objects.create_user('no-version-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)
 

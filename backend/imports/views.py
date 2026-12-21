@@ -11,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsOperator
+from accounts.permissions import CanViewImports, IsImportWriter
 from catalog.models import DataVersion
 from core.exceptions import ApiError
 from core.idempotency import IdempotencyMixin
@@ -38,7 +38,7 @@ def _parse_dry_run(value):
 
 
 class ImportCreateView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsImportWriter]
     parser_classes = [MultiPartParser, FormParser]
 
     def idempotency_digest(self, request):
@@ -122,6 +122,12 @@ class ImportCreateView(IdempotencyMixin, APIView):
                 message='当前数据版本已锁定，不可导入',
                 status_code=409,
             )
+        if version.data_frozen:
+            raise ApiError(
+                code='DATA_FROZEN',
+                message='当前数据版本数据已冻结，不可导入；如需修改请先申请解冻',
+                status_code=409,
+            )
         if version.is_derived:
             raise ApiError(
                 code='DERIVED_VERSION_READ_ONLY',
@@ -139,7 +145,7 @@ class ImportCreateView(IdempotencyMixin, APIView):
 
 
 class ImportDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewImports]
 
     def get(self, request, pk):
         job = ImportJob.objects.select_related('operator').filter(pk=pk).first()
@@ -149,7 +155,7 @@ class ImportDetailView(APIView):
 
 
 class ImportTemplateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewImports]
 
     def get(self, request, entity):
         if entity not in ENTITY_SPECS:

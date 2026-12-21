@@ -7,13 +7,41 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsOperator
+from accounts.permissions import (
+    ROLE_RULE_MANAGER,
+    CanViewBasicData,
+    CanViewDataVersions,
+    CanViewImports,
+    CanViewMetaOptions,
+    CanViewRuns,
+    CanViewStudentHistory,
+    CanViewVersionList,
+    IsAdmin,
+    IsBasicDataWriter,
+    IsDataAdmin,
+    IsImportWriter,
+    IsOperator,
+    IsRuleManager,
+    IsRunManager,
+    resolve_role,
+)
 from core.exceptions import ApiError
 from core.idempotency import IdempotencyMixin
+from core.masking import mask_for_viewer
 from core.pagination import StandardPagination
 from results.constants import REASON_CODE_ENUM
 
 from . import filters
+from .audit import (
+    STUDENT_AUDIT_FIELDS,
+    diff_student_snapshots,
+    format_student_value,
+    log_student_changes,
+    log_student_create,
+    log_student_delete,
+    log_student_update,
+    snapshot_student,
+)
 from .models import (
     Choice,
     DataVersion,
@@ -22,14 +50,18 @@ from .models import (
     Plan,
     Qualification,
     Student,
+    StudentChangeLog,
+    UnfreezeRequest,
 )
 from .serializers import (
     ChoiceSerializer,
+    DataVersionBriefSerializer,
     DataVersionSerializer,
     HighSchoolSerializer,
     JuniorSchoolSerializer,
     PlanSerializer,
     QualificationSerializer,
+    StudentChangeLogSerializer,
     StudentSerializer,
 )
 
@@ -121,6 +153,12 @@ def write_version(request):
             message='当前数据版本已锁定，不可修改',
             status_code=409,
         )
+    if version.data_frozen:
+        raise ApiError(
+            code='DATA_FROZEN',
+            message='当前数据版本数据已冻结，不可修改；如需修改请由数据管理员申请解冻并经管理员审批',
+            status_code=409,
+        )
     return version
 
 
@@ -143,7 +181,24 @@ def ensure_model_writable(version, model, action='修改'):
         )
 
 
+def ensure_version_writable(version, action='修改'):
+    """版本级写保护：锁定或数据冻结都拒绝写操作。"""
+    if version.status == DataVersion.STATUS_LOCKED:
+        raise ApiError(
+            code='CONFLICT',
+            message=f'当前数据版本已锁定，不可{action}',
+            status_code=409,
+        )
+    if version.data_frozen:
+        raise ApiError(
+            code='DATA_FROZEN',
+            message=f'当前数据版本的数据已冻结，不可{action}；如需修改请先申请解冻',
+            status_code=409,
+        )
+
+
 class MetaEnumsView(APIView):
+    # 枚举只是前端展示用的中文标签，不含学校/考生数据，五个角色都可读。
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -151,7 +206,7 @@ class MetaEnumsView(APIView):
 
 
 class MetaOptionsView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanViewMetaOptions]
 
     def get(self, request):
         version = read_version(request)
@@ -209,11 +264,23 @@ class BaseListCreateView(IdempotencyMixin, generics.ListCreateAPIView):
     select_related = ()
     ordering_fields = ('id',)
     default_ordering = 'id'
+    # 含考生姓名/考生编号的接口（学生、资格、志愿）对 viewer 响应脱敏。
+    mask_students_for_viewer = False
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if (
+            self.mask_students_for_viewer
+            and request.method == 'GET'
+            and response.status_code == 200
+        ):
+            response.data = mask_for_viewer(response.data, request)
+        return response
 
     def get_permissions(self):
         if self.request.method == 'GET':
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsOperator()]
+            return [IsAuthenticated(), CanViewBasicData()]
+        return [IsAuthenticated(), IsBasicDataWriter()]
 
     def get_queryset(self):
         version = read_version(self.request)
@@ -252,11 +319,22 @@ class BaseDetailView(IdempotencyMixin, generics.RetrieveUpdateDestroyAPIView):
 
     model = None
     select_related = ()
+    mask_students_for_viewer = False
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if (
+            self.mask_students_for_viewer
+            and request.method == 'GET'
+            and response.status_code == 200
+        ):
+            response.data = mask_for_viewer(response.data, request)
+        return response
 
     def get_permissions(self):
         if self.request.method == 'GET':
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsOperator()]
+            return [IsAuthenticated(), CanViewBasicData()]
+        return [IsAuthenticated(), IsBasicDataWriter()]
 
     def get_queryset(self):
         queryset = self.model.objects.all()
@@ -265,22 +343,12 @@ class BaseDetailView(IdempotencyMixin, generics.RetrieveUpdateDestroyAPIView):
         return queryset
 
     def perform_update(self, serializer):
-        if serializer.instance.data_version.status == DataVersion.STATUS_LOCKED:
-            raise ApiError(
-                code='CONFLICT',
-                message='当前数据版本已锁定，不可修改',
-                status_code=409,
-            )
+        ensure_version_writable(serializer.instance.data_version, '修改')
         ensure_model_writable(serializer.instance.data_version, self.model, '修改')
         serializer.save()
 
     def perform_destroy(self, instance):
-        if instance.data_version.status == DataVersion.STATUS_LOCKED:
-            raise ApiError(
-                code='CONFLICT',
-                message='当前数据版本已锁定，不可删除',
-                status_code=409,
-            )
+        ensure_version_writable(instance.data_version, '删除')
         ensure_model_writable(instance.data_version, self.model, '删除')
         instance.delete()
 
@@ -321,6 +389,7 @@ class StudentListView(BaseListCreateView):
     select_related = ('junior_school',)
     ordering_fields = ('id', 'student_no', 'total_score', '-total_score', 'tie_break_no')
     default_ordering = '-total_score'
+    mask_students_for_viewer = True
 
     def apply_filters(self, queryset):
         queryset = filters.keyword_filter(queryset, self.request, ('student_no', 'name'))
@@ -335,11 +404,82 @@ class StudentListView(BaseListCreateView):
             queryset = queryset.filter(total_score__lte=max_score)
         return queryset
 
+    def perform_create(self, serializer):
+        version = self.resolve_write_version()
+        instance = serializer.save(data_version=version)
+        reason = str(self.request.data.get('change_reason') or '').strip() or '页面新增考生'
+        log_student_create(version, instance, 'api', self.request.user, reason)
+
 
 class StudentDetailView(BaseDetailView):
     model = Student
     serializer_class = StudentSerializer
     select_related = ('junior_school',)
+    mask_students_for_viewer = True
+
+    def perform_update(self, serializer):
+        version = serializer.instance.data_version
+        ensure_version_writable(version, '修改')
+        ensure_model_writable(version, self.model, '修改')
+        before = snapshot_student(serializer.instance)
+        reason = str(self.request.data.get('change_reason') or '').strip()
+        after_candidate = dict(before)
+        for field in STUDENT_AUDIT_FIELDS:
+            if field in serializer.validated_data:
+                after_candidate[field] = format_student_value(
+                    field, serializer.validated_data[field]
+                )
+        if diff_student_snapshots(before, after_candidate) and not reason:
+            raise ApiError(
+                code='VALIDATION_ERROR',
+                message='修改考生成绩、同分序号或公办资格必须填写原因',
+                status_code=400,
+                field_errors={'change_reason': ['该字段为必填项。']},
+            )
+        instance = serializer.save()
+        log_student_update(version, instance, before, 'api', self.request.user, reason)
+
+    def perform_destroy(self, instance):
+        version = instance.data_version
+        ensure_version_writable(version, '删除')
+        ensure_model_writable(version, self.model, '删除')
+        reason = str(
+            self.request.data.get('change_reason')
+            or self.request.query_params.get('change_reason')
+            or ''
+        ).strip()
+        if not reason:
+            raise ApiError(
+                code='VALIDATION_ERROR',
+                message='删除考生必须填写原因',
+                status_code=400,
+                field_errors={'change_reason': ['该字段为必填项。']},
+            )
+        before = snapshot_student(instance)
+        log_student_delete(version, instance, 'api', self.request.user, reason, before)
+        instance.delete()
+
+
+class StudentHistoryView(APIView):
+    """学生关键字段修改历史（含已删除考生：按版本 + 考生号追溯）。"""
+
+    permission_classes = [IsAuthenticated, CanViewStudentHistory]
+
+    def get(self, request, pk):
+        student = Student.objects.filter(pk=pk).first()
+        if student is None:
+            raise ApiError(code='NOT_FOUND', message='考生不存在', status_code=404)
+        queryset = (
+            StudentChangeLog.objects.filter(
+                data_version=student.data_version, student_no=student.student_no
+            )
+            .select_related('changed_by')
+            .order_by('-changed_at', '-id')
+        )
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = StudentChangeLogSerializer(page, many=True)
+        return paginator.get_paginated_response(mask_for_viewer(serializer.data, request))
 
 
 class PlanListView(BaseListCreateView):
@@ -380,6 +520,7 @@ class QualificationListView(BaseListCreateView):
     select_related = ('student', 'high_school')
     ordering_fields = ('id', 'exam_rank', '-exam_rank')
     default_ordering = 'exam_rank'
+    mask_students_for_viewer = True
 
     def apply_filters(self, queryset):
         queryset = filters.keyword_filter(
@@ -398,6 +539,7 @@ class QualificationDetailView(BaseDetailView):
     model = Qualification
     serializer_class = QualificationSerializer
     select_related = ('student', 'high_school')
+    mask_students_for_viewer = True
 
 
 class ChoiceListView(BaseListCreateView):
@@ -406,6 +548,7 @@ class ChoiceListView(BaseListCreateView):
     select_related = ('student', 'high_school', 'plan', 'plan__junior_school')
     ordering_fields = ('id', 'batch', 'order_no')
     default_ordering = 'id'
+    mask_students_for_viewer = True
 
     def apply_filters(self, queryset):
         queryset = filters.keyword_filter(
@@ -421,12 +564,13 @@ class ChoiceDetailView(BaseDetailView):
     model = Choice
     serializer_class = ChoiceSerializer
     select_related = ('student', 'high_school', 'plan', 'plan__junior_school')
+    mask_students_for_viewer = True
 
 
 class ChoiceBulkView(IdempotencyMixin, APIView):
     """整体覆盖某考生某批次的志愿。"""
 
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsBasicDataWriter]
 
     def post(self, request):
         version = write_version(request)
@@ -538,8 +682,16 @@ class DataVersionListView(IdempotencyMixin, generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == 'GET':
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsOperator()]
+            return [IsAuthenticated(), CanViewVersionList()]
+        return [IsAuthenticated(), IsDataAdmin()]
+
+    def get_serializer_class(self):
+        if (
+            self.request.method == 'GET'
+            and resolve_role(self.request.user) == ROLE_RULE_MANAGER
+        ):
+            return DataVersionBriefSerializer
+        return DataVersionSerializer
 
     def perform_create(self, serializer):
         today = timezone.localdate().strftime('%Y%m%d')
@@ -556,35 +708,38 @@ class DataVersionListView(IdempotencyMixin, generics.ListCreateAPIView):
 
 
 class DataVersionDetailView(generics.RetrieveDestroyAPIView):
-    """数据版本详情与删除：仅 draft 版本可删除（S9）。"""
+    """数据版本详情（除规则管理员外）与删除（仅 admin，且仅 draft）。"""
 
     queryset = DataVersion.objects.all()
     serializer_class = DataVersionSerializer
 
     def get_permissions(self):
         if self.request.method == 'GET':
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsOperator()]
+            return [IsAuthenticated(), CanViewDataVersions()]
+        return [IsAuthenticated(), IsAdmin()]
 
     def perform_destroy(self, instance):
-        if instance.status == DataVersion.STATUS_LOCKED:
+        if instance.status == DataVersion.STATUS_LOCKED or instance.data_frozen:
             raise ApiError(
                 code='CONFLICT',
-                message='已锁定的数据版本不可删除',
+                message='已锁定或已冻结的数据版本不可删除',
                 status_code=409,
             )
         # 子表按依赖顺序清理，避免 Plan/Choice 的 PROTECT 关系阻断级联删除（D4）。
         from imports.models import ImportJob
-        from simulation.models import DataGeneration, RuleConfig
+        from simulation.models import DataGeneration, RuleChangeLog, RuleConfig
 
         for model in (
             Choice,
             Qualification,
+            StudentChangeLog,
             Student,
             Plan,
             HighSchool,
             JuniorSchool,
+            UnfreezeRequest,
             RuleConfig,
+            RuleChangeLog,
             DataGeneration,
             ImportJob,
         ):
@@ -593,7 +748,9 @@ class DataVersionDetailView(generics.RetrieveDestroyAPIView):
 
 
 class DataVersionLockView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    """手动锁定数据版本：仅超级管理员；锁定同时冻结数据。"""
+
+    permission_classes = [IsAuthenticated, IsAdmin]
 
     def post(self, request, pk):
         version = DataVersion.objects.filter(pk=pk).first()
@@ -602,7 +759,14 @@ class DataVersionLockView(IdempotencyMixin, APIView):
         if version.status == DataVersion.STATUS_LOCKED:
             raise ApiError(code='CONFLICT', message='该数据版本已锁定', status_code=409)
         version.status = DataVersion.STATUS_LOCKED
-        version.save(update_fields=['status'])
+        update_fields = ['status']
+        if not version.data_frozen:
+            version.data_frozen = True
+            version.data_frozen_at = timezone.now()
+            version.data_frozen_by = request.user
+            version.freeze_note = (version.freeze_note or '管理员手动锁定')[:200]
+            update_fields += ['data_frozen', 'data_frozen_at', 'data_frozen_by', 'freeze_note']
+        version.save(update_fields=update_fields)
         return Response(DataVersionSerializer(version).data)
 
 
@@ -681,7 +845,9 @@ def _copy_basic_data(source, target):
     # 规则参数快照必须一起复制，否则派生版本跑运行会退回默认规则（阶段八 S3）。
     from simulation.models import RuleConfig
 
-    source_rules = RuleConfig.objects.filter(data_version=source).first()
+    source_rules = RuleConfig.objects.filter(
+        data_version=source, has_approved=True
+    ).first()
     if source_rules is not None:
         RuleConfig.objects.create(
             data_version=target,
@@ -691,11 +857,13 @@ def _copy_basic_data(source, target):
             g1_rank=source_rules.g1_rank,
             student_count=source_rules.student_count,
             tier_gap=source_rules.tier_gap,
+            has_approved=True,
+            approval_status=RuleConfig.APPROVAL_APPROVED,
         )
 
 
 class DataVersionCloneView(IdempotencyMixin, APIView):
-    permission_classes = [IsAuthenticated, IsOperator]
+    permission_classes = [IsAuthenticated, IsDataAdmin]
 
     def post(self, request, pk):
         source = DataVersion.objects.filter(pk=pk).first()
@@ -731,3 +899,148 @@ class DataVersionCloneView(IdempotencyMixin, APIView):
             _copy_basic_data(source, target)
 
         return Response(DataVersionSerializer(target).data, status=status.HTTP_201_CREATED)
+
+
+def _unfreeze_payload(item):
+    return {
+        'id': item.id,
+        'data_version_id': item.data_version_id,
+        'data_version_no': item.data_version.version_no if item.data_version_id else None,
+        'status': item.status,
+        'status_label': dict(UnfreezeRequest.STATUS_CHOICES).get(item.status, item.status),
+        'reason': item.reason,
+        'requested_by': item.requested_by.username if item.requested_by_id else None,
+        'requested_at': item.requested_at.isoformat() if item.requested_at else None,
+        'reviewed_by': item.reviewed_by.username if item.reviewed_by_id else None,
+        'reviewed_at': item.reviewed_at.isoformat() if item.reviewed_at else None,
+        'review_note': item.review_note,
+    }
+
+
+class DataVersionFreezeView(IdempotencyMixin, APIView):
+    """数据冻结：数据管理员确认基础数据（含成绩/计划/志愿）不再改动。"""
+
+    permission_classes = [IsAuthenticated, IsDataAdmin]
+
+    def post(self, request, pk):
+        version = DataVersion.objects.filter(pk=pk).first()
+        if version is None:
+            raise ApiError(code='NOT_FOUND', message='数据版本不存在', status_code=404)
+        if version.status == DataVersion.STATUS_LOCKED:
+            raise ApiError(code='CONFLICT', message='该数据版本已锁定，无需冻结', status_code=409)
+        if version.data_frozen:
+            raise ApiError(code='CONFLICT', message='该数据版本的数据已冻结', status_code=409)
+        note = str(request.data.get('note') or request.data.get('freeze_note') or '').strip()
+        version.data_frozen = True
+        version.data_frozen_at = timezone.now()
+        version.data_frozen_by = request.user
+        version.freeze_note = note[:200]
+        version.save(
+            update_fields=['data_frozen', 'data_frozen_at', 'data_frozen_by', 'freeze_note']
+        )
+        return Response(DataVersionSerializer(version).data)
+
+
+class UnfreezeRequestCreateView(IdempotencyMixin, APIView):
+    """数据管理员发起解冻申请，等待超级管理员审批。"""
+
+    permission_classes = [IsAuthenticated, IsDataAdmin]
+
+    def post(self, request, pk):
+        version = DataVersion.objects.filter(pk=pk).first()
+        if version is None:
+            raise ApiError(code='NOT_FOUND', message='数据版本不存在', status_code=404)
+        if version.status == DataVersion.STATUS_LOCKED:
+            raise ApiError(
+                code='CONFLICT', message='已锁定的数据版本不可申请解冻', status_code=409
+            )
+        if not version.data_frozen:
+            raise ApiError(
+                code='CONFLICT', message='当前数据未冻结，无需申请解冻', status_code=409
+            )
+        existing = UnfreezeRequest.objects.filter(
+            data_version=version, status=UnfreezeRequest.STATUS_PENDING
+        ).first()
+        if existing is not None:
+            raise ApiError(
+                code='CONFLICT', message='该数据版本已有待审批的解冻申请', status_code=409
+            )
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            raise ApiError(
+                code='VALIDATION_ERROR',
+                message='请填写解冻原因',
+                status_code=400,
+                field_errors={'reason': ['该字段为必填项。']},
+            )
+        item = UnfreezeRequest.objects.create(
+            data_version=version,
+            reason=reason[:200],
+            requested_by=request.user,
+        )
+        return Response(_unfreeze_payload(item), status=status.HTTP_201_CREATED)
+
+
+class UnfreezeRequestListView(APIView):
+    """解冻申请列表：admin 看全部，data_admin 只看自己提交的。"""
+
+    permission_classes = [IsAuthenticated, IsDataAdmin]
+
+    def get(self, request):
+        queryset = UnfreezeRequest.objects.select_related(
+            'data_version', 'requested_by', 'reviewed_by'
+        ).order_by('-requested_at', '-id')
+        role = resolve_role(request.user)
+        if role != 'admin':
+            queryset = queryset.filter(requested_by=request.user)
+        status_value = (request.query_params.get('status') or '').strip()
+        if status_value:
+            queryset = queryset.filter(status=status_value)
+        version_id = filters.int_param(request, 'data_version_id')
+        if version_id is not None:
+            queryset = queryset.filter(data_version_id=version_id)
+        return Response({'count': queryset.count(), 'results': [_unfreeze_payload(i) for i in queryset]})
+
+
+class UnfreezeRequestReviewView(IdempotencyMixin, APIView):
+    """解冻申请审批：仅超级管理员；approve 解冻版本，reject 保持冻结。"""
+
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def post(self, request, pk):
+        item = UnfreezeRequest.objects.select_related('data_version').filter(pk=pk).first()
+        if item is None:
+            raise ApiError(code='NOT_FOUND', message='解冻申请不存在', status_code=404)
+        if item.status != UnfreezeRequest.STATUS_PENDING:
+            raise ApiError(code='CONFLICT', message='该解冻申请已处理', status_code=409)
+        decision = str(request.data.get('decision') or '').strip()
+        if decision not in ('approve', 'reject'):
+            raise ApiError(
+                code='VALIDATION_ERROR',
+                message='审批决定只能是 approve 或 reject',
+                status_code=400,
+                field_errors={'decision': ['只能是 approve 或 reject']},
+            )
+        version = item.data_version
+        if decision == 'approve':
+            if version.status == DataVersion.STATUS_LOCKED:
+                raise ApiError(
+                    code='CONFLICT', message='已锁定的数据版本不可解冻', status_code=409
+                )
+            version.data_frozen = False
+            version.data_frozen_at = None
+            version.data_frozen_by = None
+            version.freeze_note = ''
+            version.save(
+                update_fields=['data_frozen', 'data_frozen_at', 'data_frozen_by', 'freeze_note']
+            )
+            item.status = UnfreezeRequest.STATUS_APPROVED
+        else:
+            item.status = UnfreezeRequest.STATUS_REJECTED
+        item.reviewed_by = request.user
+        item.reviewed_at = timezone.now()
+        item.review_note = str(request.data.get('note') or request.data.get('review_note') or '')[:200]
+        item.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'review_note'])
+        payload = _unfreeze_payload(item)
+        payload['data_version'] = DataVersionSerializer(version).data
+        return Response(payload)

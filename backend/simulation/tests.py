@@ -67,7 +67,7 @@ def snapshot(version):
 class SimulationApiTestBase(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         viewer_group = Group.objects.create(name='viewer')
         cls.operator = User.objects.create_user('sim-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)

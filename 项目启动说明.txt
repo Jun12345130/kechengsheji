@@ -79,18 +79,29 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    CREATE DATABASE IF NOT EXISTS gz_admission
      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-4) 重建演示数据（可选；幂等，重复执行结果一致）
+4) 初始化五角色账号与分组（可重复执行；首次克隆务必带 --password）
+   .venv\Scripts\python.exe manage.py setup_roles --reset-passwords --password <你设定的演示密码>
+   会创建/同步 admin、viewer、data_admin、rule_manager、run_manager 五个账号
+   与同名分组，并把五个账号的密码统一设为 --password 的值（请记住该密码）。
+   旧 operator 账号会自动改名为 run_manager 并保留原密码。
+   若只运行不带参数的 setup_roles：新建账号使用默认口令，但已有账号的密码不会被改动；
+   因此首次初始化或忘记密码时，请使用上面的 --reset-passwords 形式。
+
+5) 重建演示数据（可选；幂等，重复执行结果一致）
    .venv\Scripts\python.exe manage.py seed_demo_data
    默认生成数据版本 v-demo-seed：4 初中 / 6 高中 / 120 考生 / 26 计划。
    加 --version-no 可指定版本号；锁定版本会拒绝重建。
 
-5) 生成滑档案例数据（可选；任务书四·2·必做(5) 演示用）
+6) 生成滑档案例数据（可选；任务书四·2·必做(5) 演示用）
    .venv\Scripts\python.exe manage.py seed_case_data
    生成一对同源版本：vcase-before（调整前）与 vcase-after（调整后，仅改 A002 志愿），
    规模 2 初中 / 4 高中 / 12 考生 / 6 计划 / 14 志愿。
    已存在时会报错退出；要清空重建加 --reset：
    .venv\Scripts\python.exe manage.py seed_case_data --reset
    逐步操作路径与特例讲解见项目根目录「滑档案例答辩卡片.txt」。
+   注意：滑档案例数据为可选演示数据，执行后会在现有演示版本之外
+   生成 vcase-before / vcase-after，不影响已有版本；
+   --reset 只重建案例版本，不清理通用演示版本。
    第 4)、5) 步互不影响，可同时存在。
 
 【数据不入库（重要）】
@@ -204,20 +215,32 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
   注意：账号保存在 MySQL 的 gz_admission 库中。
         从 SQLite 切到 MySQL 后旧账号不会自动迁移，需要重新创建。
 
-  约定使用的角色账号（共 3 个，由各环境自行创建并赋组，均可从前端登录页登录）：
+  当前演示账号（共 5 个，均由 setup_roles 创建/同步，可从前端登录页登录）：
   ------------------------------------------------------------------
-  用户名      所属组        角色       用途
-  admin       operator      operator   超级管理员，日常开发联调用
-  operator    operator      operator   业务操作员（可写）
-  viewer      viewer        viewer     只读角色（用于验证 403）
+  用户名        所属组          角色              用途
+  admin         admin           超级管理员        Django Admin、全部功能、审批规则/解冻、锁定/删除版本
+  data_admin    data_admin      数据管理员        基础数据/导入/生成/版本冻结与复制、申请解冻
+  rule_manager  rule_manager    梯度/规则管理员    仅规则参数（提交审批）与精简版本列表
+  run_manager   run_manager     投档管理员        创建运行/预检/执行/取消，查看基础数据、规则与结果
+  viewer        viewer          只读管理员        查看全部数据/结果/统计/对比/导出，写操作 403
   ------------------------------------------------------------------
 
-  角色由 Django 组（auth_group）承载，组名即角色名，只认
-  operator / viewer 两种；同时在两个组的用户按 operator 处理。
+  角色由 Django 组（auth_group）承载，组名即角色名：admin / viewer /
+   data_admin / rule_manager / run_manager；一个用户属于多个组时按
+   admin > run_manager > rule_manager > data_admin > viewer 的优先级识别。
+  旧的 operator 角色仅作为兼容别名保留（等价投档管理员写权限），
+  账号会被 setup_roles 自动改名为 run_manager。
 
-  密码：不在文档中记录，请向创建者索取。
-        需要修改某个账号的密码时执行（把 <用户名> 换成实际账号）：
+  密码：五个演示账号统一使用首次运行 setup_roles --reset-passwords --password 时
+        设定的演示密码（口令不写入仓库与文档，由运行者自行设定并掌握）。
+        忘记密码或需要统一重置时执行：
+        .venv\Scripts\python.exe manage.py setup_roles --reset-passwords --password <新密码>
+        只修改某个账号时执行（把 <用户名> 换成实际账号）：
         .venv\Scripts\python.exe manage.py changepassword <用户名>
+
+  重要：只有 admin 是 Django 超级用户，可登录 http://127.0.0.1:8000/admin/；
+        其余四个角色是普通用户（is_staff=False），只能登录前端 http://localhost:5173/，
+        用它们去登 /admin/ 会被拒绝，这是权限设计，不是账号故障。
 
   查看账号与组对应关系（不显示密码），在 backend 目录执行：
         .venv\Scripts\python.exe manage.py shell -c "from django.contrib.auth.models import User; [print(u.username, list(u.groups.values_list('name', flat=True))) for u in User.objects.all()]"
@@ -265,7 +288,10 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    原因：库没建。执行第二节的建库命令。
 
 6) 后台登录页能打开但登录失败
-   原因：还没创建超级用户，执行第六节的命令。
+   原因：还没执行 setup_roles 初始化五角色账号，或密码不对；
+         另外 Django 后台只有超级用户 admin 能登录，其余四个角色是普通用户。
+   解决：在 backend 执行 setup_roles --reset-passwords --password <新密码>；
+         用 admin 登录 http://127.0.0.1:8000/admin/，其他角色从前端 5173 登录。
 
 7) 打开前端首页被重定向到登录页
    原因：未登录或 Token 失效，属正常现象，用第六节的账号登录即可。
@@ -283,6 +309,33 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    “对比计划”按高中 + 批次 + 类别搜索，提交时前端自动带上主键 id。
    注意：id 是数据库自增主键，复制版本会重建，所以页面一律用编号/名称选择，
    跨版本对齐由后端按 student_no 与计划业务键完成。
+
+11) 登录页提示“用户名或密码错误”（HTTP 400）
+   原因：新克隆的数据库里没有这五个账号，或密码不是 setup_roles 时设置的那个。
+   解决：在 backend 目录执行
+         .venv\Scripts\python.exe manage.py setup_roles --reset-passwords --password <新密码>
+         然后五个账号统一用这个密码从 http://localhost:5173/ 登录。
+
+12) 除了 admin 其他账号都登不上
+   原因一：在 http://127.0.0.1:8000/admin/ 登录。Django 后台只允许超级用户 admin；
+          data_admin / rule_manager / run_manager / viewer 是普通用户，必须从前端 5173 登录。
+   原因二：代码不是最新五角色版本（例如克隆到旧 main 或其他分支），库里根本没有这几个新账号。
+          请拉取最新 main，或切换到“多权限多系统的优化”分支，再执行 setup_roles。
+   原因三：在旧库上只跑了不带参数的 setup_roles，已有账号的密码不会被重置。
+          用 setup_roles --reset-passwords --password <新密码> 统一重置。
+
+13) 登录页提示“服务异常/网络错误”（带 trace_id）或登录直接报错
+   原因：后端未启动、DB_PASSWORD 未设置、库没建或没执行 migrate，或前端代理连不上 8000。
+   解决：先打开 http://127.0.0.1:8000/api/health/，确认 status=ok 且 database=ok；
+        再确认本机 MySQL 的 gz_admission 库上执行过 migrate 与 setup_roles。
+        若在别的电脑上访问，还需按下面的第 14 条处理。
+
+14) 别人电脑打不开，或打开后所有请求都失败
+   原因：开发环境只监听本机：后端 127.0.0.1:8000、前端 localhost:5173，Vite 代理也只转发到
+         127.0.0.1:8000；settings.py 的 ALLOWED_HOSTS 与 CORS 仅允许本机地址。
+   解决：让访问者在本机克隆代码并各自按第二节初始化数据库；
+        若要多人远程访问，需要部署后端 + MySQL + 前端，并配置 ALLOWED_HOSTS、CORS 与
+        前端 API 地址/代理。GitHub 仓库本身不能直接运行。
 
 【前端】
 1) 报错 无法将“npm”项识别为 cmdlet
@@ -308,6 +361,7 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    progress.md        当前做到哪、阶段证据、下一步
    接口契约草案.md     接口唯一权威规格（v1.9，文末 §7.7 为实现偏差附录）
    滑档案例答辩卡片.txt  用案例数据演示“滑档 + 边界场景”的逐卡片口径
+   五角色权限与审批流程说明.md  五账号权限矩阵与冻结/解冻、规则审批、成绩审计流程
 
 接口速览（均需登录；viewer 只读，写操作 403）：
    POST /api/auth/login/                       登录，返回 Token

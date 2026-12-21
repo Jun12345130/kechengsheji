@@ -74,3 +74,6 @@ class Command(BaseCommand):
             self.stdout.write('历史分组 operator 已清理。')
 
         self.stdout.write(self.style.SUCCESS('五角色账号与分组初始化完成。'))
+        self.stdout.write('提示：新建账号初始密码为 --password 的值（默认 123456）；已有账号密码不会被改动，'
+                          '忘记密码请加 --reset-passwords 统一重置。')
+        self.stdout.write('提示：请从前端 http://localhost:5173/ 登录；Django Admin（/admin/）仅 admin 可登录。')

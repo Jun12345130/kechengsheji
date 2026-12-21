@@ -21,25 +21,39 @@ Django 5.2 + DRF 后端、Vue 3 + Vite 前端、MySQL 8。功能覆盖：数据�
 
 ## 2. 快速启动
 
-1）设置环境变量（PowerShell，只对当前窗口有效）：
+> **从 GitHub 克隆后第一次运行必看**：仓库不包含 MySQL 数据和账号，且只有最新 `main` 分支才包含五角色版本。请先确认已拉取最新 `main`；否则请先切换到 `多权限多系统的优化` 分支再按下面步骤初始化。只启动前端、不建库/不迁移/不执行 `setup_roles` 时，任何账号都无法登录。
+>
+> **登录入口**：`http://localhost:5173/`。`http://127.0.0.1:8000/admin/` 是 Django 后台，**只有 `admin` 超级用户可以登录**；`data_admin / rule_manager / run_manager / viewer` 是普通用户（`is_staff=False`），只能从前端登录页登录，用它们登 Django 后台会提示用户名或密码错误，这是按角色设计，不是故障。
+
+1）确保 MySQL 8 已启动并创建数据库（只做一次）：
+
+```powershell
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS gz_admission CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+```
+
+2）设置环境变量（PowerShell，只对当前窗口有效）：
 
 ```powershell
 $env:DB_PASSWORD = "<本机 MySQL root 密码>"
 $env:DJANGO_SECRET_KEY = "<随机长字符串；开发可省略，默认值为仅开发占位>"
 ```
 
-2）后端：
+3）后端安装与初始化（全新克隆没有 `.venv`，需先创建虚拟环境并安装依赖）：
 
 ```powershell
 cd backend
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe manage.py migrate
-.venv\Scripts\python.exe manage.py setup_roles             # 初始化五角色账号与分组（可重复执行）
+.venv\Scripts\python.exe manage.py setup_roles --reset-passwords --password <你设定的演示密码>
 .venv\Scripts\python.exe manage.py seed_demo_data   # 可选：重建通用演示数据
 .venv\Scripts\python.exe manage.py seed_case_data    # 可选：生成滑档案例数据（已存在会报错，加 --reset 重建）
 .venv\Scripts\python.exe manage.py runserver
 ```
 
-3）前端（另开终端）：
+> `setup_roles` 会创建/同步五个账号，`--reset-passwords --password <你设定的演示密码>` 把五个账号统一设为该密码。**请记住这个密码**，五个账号用同一个密码登录；忘记时重新执行该命令即可。不带参数的 `setup_roles` 只会给新建账号设默认口令、不会改动已有账号密码，不建议在首次初始化时省略。
+
+4）前端（另开终端）：
 
 ```powershell
 cd frontend
@@ -47,7 +61,17 @@ npm install
 npm run dev
 ```
 
-4）浏览器访问 `http://localhost:5173/`；健康检查 `http://127.0.0.1:8000/api/health/` 的 `database` 应为 `ok`。
+5）浏览器访问 `http://localhost:5173/`；健康检查 `http://127.0.0.1:8000/api/health/` 的 `database` 应为 `ok`。
+
+**登录失败怎么排查：**
+
+| 现象 | 原因 | 解决 |
+|---|---|---|
+| 登录页提示“用户名或密码错误”（HTTP 400 `INVALID_CREDENTIALS`） | 当前连的数据库里没有这五个账号，或密码与 `setup_roles` 时设置的不一致 | 在 `backend/` 下执行 `manage.py setup_roles --reset-passwords --password <你设定的演示密码>`，五个账号统一用该密码登录 |
+| 登录页报“服务异常/网络异常”，带 `trace_id`（HTTP 500） | 后端未启动、`DB_PASSWORD` 未设置、未执行 `migrate`，或前端代理连不上 8000 | 先打开 `http://127.0.0.1:8000/api/health/`，确认 `database` 为 `ok`；再检查 `migrate` 与 `setup_roles` 是否在本机库执行过 |
+| `data_admin` 等账号登 `http://127.0.0.1:8000/admin/` 失败 | Django 后台只有超级用户 `admin` 能进，其余角色是普通用户 | 改从 `http://localhost:5173/` 登录；四个业务角色没有 Django 后台权限是设计如此 |
+| 别人电脑打不开 / 登录请求失败 | 前端和 8000 后端只监听本机，Vite 代理也只指向 `127.0.0.1:8000`；`ALLOWED_HOSTS` 与 CORS 仅允许 `localhost` / `127.0.0.1:5173` | 在本机运行；或由管理员做局域网/服务器部署（开放 8000、5173 并配置 `ALLOWED_HOSTS`、CORS 与前端代理地址）。GitHub 仓库本身不会直接运行 |
+| 在 GitHub 页面看代码后克隆下来仍没有五角色 | 默认分支或克隆的是旧提交 | 拉取最新 `main`，或在 GitHub 切换到 `多权限多系统的优化` 分支；确认 `backend/accounts/management/commands/setup_roles.py` 存在 |
 
 ## 3. 演示账号
 
@@ -59,7 +83,7 @@ npm run dev
 | `run_manager` | 投档管理员 | 创建运行、预检、执行、取消；可查看基础数据、规则、版本、结果与对比；不能改基础数据/规则/导入 |
 | `viewer` | 只读管理员 | 查看全部数据、规则、运行、结果、统计、对比并导出 CSV；所有写操作 403 |
 
-账号由 `manage.py setup_roles` 创建/同步；旧的 `operator` 账号会自动改名为 `run_manager` 并保留密码。演示环境可用 `manage.py setup_roles --reset-passwords --password <新密码>` 统一重置五个账号密码。密码不写入仓库与文档；单独修改用 `manage.py changepassword <用户名>`。
+账号由 `manage.py setup_roles` 创建/同步；旧的 `operator` 账号会自动改名为 `run_manager` 并保留原密码。**首次克隆初始化请直接运行 `manage.py setup_roles --reset-passwords --password <你设定的演示密码>`**，五个账号统一用该密码；忘记密码时也执行这条命令重设。之后单独修改用 `manage.py changepassword <用户名>`。口令不写入仓库与文档，由运行者在初始化时自行设定并掌握。`admin` 是唯一可登录 Django Admin（`/admin/`）的账号，其余四个角色只能从前端登录页登录。
 
 ## 4. 演示数据与演示路径
 

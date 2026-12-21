@@ -8,7 +8,7 @@
 """
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from catalog.models import Choice, Plan, Qualification, Student
 
@@ -17,6 +17,56 @@ from .models import AdmissionResult, ChoiceOutcome, EventLog, PlanBalance, Trans
 BATCH_MAX_ORDER = {1: 1, 2: 3, 3: 6, 4: 6}
 BATCH3 = 3
 BATCH4 = 4
+
+# 分数桶：总分范围 0~750，保留 1 位小数（0.1 分一档），共 7501 个桶。
+SCORE_BUCKET_COUNT = 7501
+SCORE_MAX_BUCKET = SCORE_BUCKET_COUNT - 1
+
+
+def _score_bucket(score):
+    """把一位小数的总分映射到 0~7500 的整数桶号。"""
+    return int((Decimal(score) * 10).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def bucket_sort_by_score(group):
+    """对同一计划内的候选人按分数桶排序。
+
+    排序结果与原来的排序键
+    ``(-total_score, tie_break_no, student.id, choice.id)`` 完全一致：
+    总分高的分数桶先取；同一分数桶内按同分序号升序、考生 id、志愿 id 升序。
+    总分为合法的 0~750 时直接从高分桶向低分桶扫描（O(n + 7501)）；
+    若存在越界分数（模型校验/预检会拦截，正常数据不会出现），
+    则退化为对出现的桶号降序排序，保证行为仍与原来一致、不丢考生。
+    """
+    if not group:
+        return []
+
+    buckets = defaultdict(list)
+    for choice in group:
+        buckets[_score_bucket(choice.student.total_score)].append(choice)
+
+    min_key = min(buckets)
+    max_key = max(buckets)
+    if 0 <= min_key and max_key <= SCORE_MAX_BUCKET:
+        ordered_keys = range(max_key, min_key - 1, -1)
+    else:
+        ordered_keys = sorted(buckets, reverse=True)
+
+    ordered = []
+    for key in ordered_keys:
+        bucket = buckets.get(key)
+        if not bucket:
+            continue
+        if len(bucket) > 1:
+            bucket.sort(
+                key=lambda item: (
+                    item.student.tie_break_no,
+                    item.student.id,
+                    item.id,
+                )
+            )
+        ordered.extend(bucket)
+    return ordered
 
 
 class BatchEngine:
@@ -325,15 +375,8 @@ class BatchEngine:
         for plan_id, group in groups.items():
             plan = self.plans[plan_id]
             balance = self.balances[plan_id]
-            group.sort(
-                key=lambda item: (
-                    -item.student.total_score,
-                    item.student.tie_break_no,
-                    item.student.id,
-                    item.id,
-                )
-            )
-            for choice in group:
+            # 分数桶排序：高分桶先取，同分桶内按同分序号/考生 id/志愿 id 升序。
+            for choice in bucket_sort_by_score(group):
                 if choice.student_id in self.admitted_students:
                     self._mark(choice, 'not_reached', 'ADMITTED_BY_PRIOR_CHOICE', tier, plan)
                     continue

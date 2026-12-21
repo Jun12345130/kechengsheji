@@ -415,6 +415,9 @@ class StatsTest(ResultsTestBase):
         self.assertEqual(len(rows), 5)
         self.assertEqual(rows[self.p_b3a.id]['min_admitted_score'], 610)
         self.assertIsNone(rows[self.p_b4.id]['min_admitted_score'])
+        self.assertEqual(rows[self.p_b2.id]['category'], 'quota')
+        self.assertEqual(rows[self.p_b2.id]['junior_school_name'], '结果初中一')
+        self.assertIsNone(rows[self.p_b3a.id]['junior_school_name'])
 
     def test_v156_run_isolation_between_runs(self):
         self.auth()

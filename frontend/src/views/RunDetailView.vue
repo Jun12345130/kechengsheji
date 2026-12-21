@@ -207,6 +207,12 @@ async function loadProgressOnce() {
   }
 }
 
+// 计划余额/结转流水里的“高中”下拉必须取该运行所属版本的选项：
+// 直接调 meta.loadOptions() 不传版本会拿到“最新版本”的高中主键，别的版本的运行按高中筛选就筛不出数据（project.md D21）
+function loadOptionsForRun(runData) {
+  meta.loadOptions({ data_version_id: runData?.data_version_id || undefined }).catch(() => {})
+}
+
 async function loadRun() {
   if (!runIdRef.value) return
   runLoading.value = true
@@ -214,6 +220,7 @@ async function loadRun() {
   try {
     const data = await runApi.get(runIdRef.value)
     run.value = data
+    loadOptionsForRun(data)
     if (data?.status === 'queued' || data?.status === 'running') {
       polling.start()
     } else if (['ready', 'succeeded', 'failed', 'cancelled'].includes(data?.status) && !polling.progress.value) {
@@ -412,7 +419,6 @@ watch(runIdRef, () => {
 
 onMounted(() => {
   loadRun()
-  meta.loadOptions().catch(() => {})
 })
 </script>
 

@@ -98,7 +98,10 @@ function renderCharts() {
       grid: { left: 50, right: 20, top: 30, bottom: 70 },
       xAxis: {
         type: 'category',
-        data: minScoreByPlan.value.map((item) => `${item.high_school_name || ''} #${item.plan_id}`),
+        data: minScoreByPlan.value.map((item) => {
+          const junior = item.junior_school_name ? ` · ${item.junior_school_name}` : ''
+          return `${item.high_school_name || ''} · 第${item.batch}批${junior}`
+        }),
         axisLabel: { rotate: 35 },
       },
       yAxis: { type: 'value', name: '最低录取分' },

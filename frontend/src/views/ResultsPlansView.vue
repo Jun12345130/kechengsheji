@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { resultApi } from '@/api'
+import { resultApi, runApi } from '@/api'
 import { useMetaStore } from '@/stores/meta'
 import { usePagedList } from '@/composables/usePagedList'
 import { useReconciliationGate } from '@/composables/useReconciliationGate'
@@ -100,7 +100,24 @@ watch(
   },
 )
 
+// 高中筛选下拉必须取“该运行所属版本”的选项：此前从未调用 loadOptions，
+// 只能靠别的页面残留在 store 里的列表（硬刷新为空、跨页面时是上一个版本的选项）（project.md D21）
+async function loadOptionsForRun() {
+  if (!runIdRef.value) return
+  try {
+    const runData = await runApi.get(runIdRef.value)
+    await meta.loadOptions({ data_version_id: runData?.data_version_id || undefined })
+  } catch {
+    // 选项加载失败不阻断结果列表
+  }
+}
+
+watch(runIdRef, () => {
+  loadOptionsForRun()
+})
+
 gate.check()
+loadOptionsForRun()
 </script>
 
 <template>
@@ -169,9 +186,6 @@ gate.check()
 
       <div class="card-block">
         <el-table :data="list.rows.value" v-loading="list.loading.value" border size="small">
-          <el-table-column label="计划 ID" width="90">
-            <template #default="{ row }">{{ planIdOf(row) }}</template>
-          </el-table-column>
           <el-table-column label="批次" width="80">
             <template #default="{ row }">{{ row.batch }}</template>
           </el-table-column>
@@ -239,7 +253,6 @@ gate.check()
         />
         <template v-if="detail">
           <el-descriptions :column="3" border class="mb">
-            <el-descriptions-item label="计划 ID">{{ planIdOf(detail) }}</el-descriptions-item>
             <el-descriptions-item label="批次">{{ detail.batch }}</el-descriptions-item>
             <el-descriptions-item label="高中">{{ detail.high_school_name || '—' }}</el-descriptions-item>
             <el-descriptions-item label="类别">{{ meta.labelOf('category', detail.category) }}</el-descriptions-item>

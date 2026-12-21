@@ -5,14 +5,14 @@
 
 零、总体结构
 ----------------------------------------
-kechengsheji\
+<项目根目录>\
 ├── backend\      Django 后端（端口 8000）
 ├── frontend\     Vue3 + Vite 前端（端口 5173）
 ├── README.md     交付清单（第一次接手先看这个）
-├── plan.md       全阶段计划与 V1–V199 验收编号
-├── project.md    红线、边界、环境事实与已知偏差（D1–D20）
+├── plan.md       全阶段计划与 V1–V202 验收编号
+├── project.md    红线、边界、环境事实与已知偏差（D1–D22）
 ├── progress.md   当前进度、阶段证据与下一步
-├── 接口契约草案.md  接口唯一权威规格（v1.6）
+├── 接口契约草案.md  接口唯一权威规格（v1.9）
 ├── .gitignore
 └── 项目启动说明.txt（本文件）
 
@@ -20,11 +20,11 @@ kechengsheji\
 开发阶段前端通过 Vite 代理把 /api 请求转发给后端，浏览器只访问 5173。
 
 
-一、环境信息（当前已配置）
+一、环境信息（参考版本，按本机实际为准）
 ----------------------------------------
 【后端】
-系统 Python    ：D:\python （版本 3.12.6）
-项目虚拟环境   ：D:\Trae_Learning\kechengsheji\backend\.venv
+系统 Python    ：Python 3.12（建议；版本用 python --version 查看）
+项目虚拟环境   ：backend\.venv（相对项目根目录；各人本机路径不同，按实际位置）
 Django 版本    ：5.2.19 LTS（注意：Django 6.x 要求 MySQL 8.4+，本机 8.0.45 不兼容）
 后台主题       ：django-simpleui 2026.1.13（中文界面）
 接口框架       ：djangorestframework 3.18.3
@@ -45,7 +45,7 @@ Django 密钥 DJANGO_SECRET_KEY 未设置时使用仅限开发的占位值；
 正式部署必须设置为随机长字符串。两者都不得写入仓库或文档。
 
 【前端】
-Node.js        ：v26.14.0，安装在 D:\nodejs（已加入系统 PATH）
+Node.js        ：建议 v20 及以上（版本用 node -v 查看，需已加入系统 PATH）
 npm            ：11.21.3
 Vue            ：3.5.46
 构建工具       ：Vite 8.4.0
@@ -90,10 +90,18 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    规模 2 初中 / 4 高中 / 12 考生 / 6 计划 / 14 志愿。
    已存在时会报错退出；要清空重建加 --reset：
    .venv\Scripts\python.exe manage.py seed_case_data --reset
-   逐步操作路径与特例讲解见项目根目录「滑档案例演示说明.txt」。
-   注意：当前演示库只保留 vcase-before / vcase-after 两个版本
-   （v-demo-seed 与两个临时版本已清理）。需要通用演示数据时，
-   再执行第 4) 步 seed_demo_data 生成 v-demo-seed，两者互不影响。
+   逐步操作路径与特例讲解见项目根目录「滑档案例答辩卡片.txt」。
+   第 4)、5) 步互不影响，可同时存在。
+
+【数据不入库（重要）】
+   本仓库只包含代码、迁移与数据生成命令，不包含任何业务数据；数据库 gz_admission
+   由每个环境自行初始化（migrate + 上面的生成命令 + 数据导入）。
+   因此各环境的数据版本清单、数据行数、主键 id 都可能不同，文档不记录某一台机器的版本现状。
+   可复现的数据集只有这两个命令生成的：
+     manage.py seed_demo_data  ->  v-demo-seed（固定 seed=20261201，幂等可重建）
+     manage.py seed_case_data  ->  vcase-before / vcase-after（内容写死在命令里，两版同源，只差 A002 志愿）
+   其它版本在「数据生成」或「数据导入」中自行产生：生成记录保存 seed / scale / options，
+   用相同参数可复现同一份内容（主键 id 仍因环境而异）。
 
 【前端】
 前置条件：电脑已安装 Node.js（建议 20 以上），终端能执行 node -v
@@ -162,11 +170,11 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 开两个终端窗口：
 
 终端 A（后端）：
-   cd D:\Trae_Learning\kechengsheji\backend
+   cd <项目根目录>\backend
    .venv\Scripts\python.exe manage.py runserver
 
 终端 B（前端）：
-   cd D:\Trae_Learning\kechengsheji\frontend
+   cd <项目根目录>\frontend
    npm run dev
 
 然后在浏览器访问 http://localhost:5173/
@@ -196,7 +204,7 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
   注意：账号保存在 MySQL 的 gz_admission 库中。
         从 SQLite 切到 MySQL 后旧账号不会自动迁移，需要重新创建。
 
-  当前已创建的账号（共 3 个，均可从前端登录页登录）：
+  约定使用的角色账号（共 3 个，由各环境自行创建并赋组，均可从前端登录页登录）：
   ------------------------------------------------------------------
   用户名      所属组        角色       用途
   admin       operator      operator   超级管理员，日常开发联调用
@@ -295,11 +303,11 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
 ----------------------------------------
 文档索引（第一次接手按顺序读）：
    README.md          交付清单、快速启动、验收摘要
-   plan.md            全阶段计划、V1–V199 验收编号（含阶段八）
-   project.md         红线、环境事实、已知偏差 D1–D20
+   plan.md            全阶段计划、V1–V202 验收编号（含阶段八）
+   project.md         红线、环境事实、已知偏差 D1–D22
    progress.md        当前做到哪、阶段证据、下一步
-   接口契约草案.md     接口唯一权威规格（v1.6，文末 §7.7 为实现偏差附录）
-   滑档案例演示说明.txt  用案例数据演示“滑档 + 边界场景”的操作与讲解口径
+   接口契约草案.md     接口唯一权威规格（v1.9，文末 §7.7 为实现偏差附录）
+   滑档案例答辩卡片.txt  用案例数据演示“滑档 + 边界场景”的逐卡片口径
 
 接口速览（均需登录；viewer 只读，写操作 403）：
    POST /api/auth/login/                       登录，返回 Token

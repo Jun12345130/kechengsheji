@@ -21,6 +21,7 @@
 | 后端 | Django 5.2.19 + DRF；`catalog`、`imports`、`simulation`、`runs`、`results` 五个 app，`results` 为只读聚合无迁移；导入仅支持 CSV；演示数据命令 `seed_demo_data`（通用）与 `seed_case_data`（滑档案例） |
 | 前端 | Vue 3 + Vite，14 条路由；投档运行与结果五页均已联调，`npm run build` 通过 |
 | 数据库 | MySQL 8 `gz_admission`，**数据不入库**：每个环境自行执行 `migrate` + 生成命令初始化，版本清单与主键 `id` 因环境而异（见 §4.1）；可复现的数据集只有 `seed_demo_data`（`v-demo-seed`）与 `seed_case_data`（`vcase-before` / `vcase-after`）两条命令 |
+| 合并 main 后的落库 | 合并远端 main（五角色权限等）后：迁移 `catalog.0003/0004`、`runs.0002`、`simulation.0002` 已 `migrate` 应用（`showmigrations` 全 `[X]`；`makemigrations --check` → No changes detected，无遗漏变更）；`setup_roles` 同步五角色账号（旧 `operator` 并入 `run_manager`、新增 `data_admin` / `rule_manager`，清理遗留超级用户与旧 `operator` 组） |
 | 服务端口 | 后端 8000，前端 5173（Vite 监听 `::1`，用 `http://localhost:5173/` 访问；代理 `/api` → `127.0.0.1:8000`） |
 | 阻断项 | 无。交付内容见 [README.md](./README.md)；滑档案例操作见 [滑档案例答辩卡片.txt](./滑档案例答辩卡片.txt) |
 
@@ -214,13 +215,15 @@
 
 ### 4.2 账号（只记用户名与角色，**任何文档/仓库/日志都不得出现密码**）
 
-| 用户名 | 角色 | 说明 |
+| 用户名 | 角色（组） | 说明 |
 |---|---|---|
-| `admin` | operator（同时为超级用户） | 用于 Django Admin 与写操作验证 |
-| `operator` | operator | 写 + 运行 |
-| `viewer` | viewer | 只读 |
+| `admin` | 超级管理员（同时为超级用户） | Django Admin + 全部功能 + 审批规则/解冻 + 锁定/删除版本 |
+| `data_admin` | 数据管理员 | 基础数据增删改、CSV 导入、数据生成、创建/复制草稿版本、冻结版本、申请解冻 |
+| `rule_manager` | 梯度/规则管理员 | 规则参数（提交审批）与精简版本列表 |
+| `run_manager` | 投档管理员 | 创建运行、预检、执行、取消；查看基础数据、规则、结果与对比 |
+| `viewer` | 只读管理员 | 全部只读 + CSV 导出；写操作 403 |
 
-- 账号本身也不入库：新环境按《项目启动说明.txt》第六章用 `manage.py createsuperuser` 创建，并加入 `operator` / `viewer` 组。
+- 五个账号与分组由 `manage.py setup_roles` 创建/同步（旧 `operator` 账号会被改名为 `run_manager` 并保留密码）；账号本身不入库，各环境自行初始化；权限矩阵与审批流程见 `五角色权限与审批流程说明.md`。
 - 数据库连接信息、账号密码只保存在本机（`.env` / 本地记忆），`.gitignore` 已覆盖 `.env*`。
 - 数据库密码已改为仅读环境变量 `DB_PASSWORD`（默认空串），`DJANGO_SECRET_KEY` 同理；偏差 D5 已关闭。
 
@@ -290,3 +293,4 @@
 | 2026-12-21 | v1.14 | 历史验收证据行去本机化：V195「版本 32」→「非同源（无关）版本」、V199 的行主键/计划编号 → 文字描述、阶段六浏览器验收行的运行编号 → 「切换运行 / 基准运行 ↔ 对比运行」 |
 | 2026-12-21 | v1.15 | V201：招生计划年份口径收敛——招生计划页去掉年份筛选与年份输入（保存自动带入版本年份）；`PlanSerializer` 与 CSV 导入校验计划 `year` 必须等于 `DataVersion.year`（400 / `YEAR_MISMATCH`）；新增 3 项测试；契约升 v1.8（§2.5）、`project.md` 升 v1.12 |
 | 2026-12-21 | v1.16 | V202：界面去主键化——基础数据六类列表与结果页不再展示 `id`/计划 ID；志愿页「计划」列改为业务键并可点击跳招生计划页按业务键筛出唯一一行；后端补 `Choice` 只读展示字段、计划业务键同版本查重、计划下拉 `label`、统计补 `junior_school_name`；契约升 v1.9（§2.0/§2.5/§2.7/§3.2/§4.5）、`project.md` 升 v1.13 |
+| 2026-12-21 | v1.17 | 合并远端 main（「多权限多系统的优化」：五角色权限/审批/冻结/脱敏等，61 文件 + 4 个迁移）并解冲突（`README.md`、`backend/catalog/views.py`、`frontend/src/views/DashboardView.vue`、`项目启动说明.txt` 采用“双方保留”；StatsView 冲突上一轮已解）；随后 `migrate` 应用 `catalog.0003/0004`、`runs.0002`、`simulation.0002`（`makemigrations --check` 无遗漏）、`setup_roles` 同步五角色并统一重置五账号密码；清理遗留超级用户与旧 `operator` 组；`manage.py check` 0 issues、`manage.py test` 322 项 OK、`npm run build` 通过；浏览器复验前端显示（重置保留版本、无 `ID` 列、志愿「计划」列）与统计图 4 种类型切换仍在 |

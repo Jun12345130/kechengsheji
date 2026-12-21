@@ -23,13 +23,13 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  async function setCurrentVersion(id) {
+  async function setCurrentVersion(id, fallback = null) {
     persist(id)
-    currentDataVersion.value = null
-    if (id) await loadCurrentVersion()
+    currentDataVersion.value = fallback || null
+    if (id) await loadCurrentVersion(fallback)
   }
 
-  async function loadCurrentVersion() {
+  async function loadCurrentVersion(fallback = null) {
     if (!currentDataVersionId.value) {
       currentDataVersion.value = null
       return null
@@ -41,6 +41,12 @@ export const useAppStore = defineStore('app', () => {
       currentDataVersion.value = data
       return data
     } catch (error) {
+      // 规则管理员只能拿到列表里的裁剪字段（没有版本详情权限），回退到列表项。
+      if (fallback) {
+        currentDataVersion.value = fallback
+        loadError.value = null
+        return fallback
+      }
       if (error?.isNotFound) {
         persist(null)
         currentDataVersion.value = null

@@ -10,7 +10,10 @@ from .models import (
     Plan,
     Qualification,
     Student,
+    StudentChangeLog,
 )
+
+STUDENT_AUDITED_FIELDS = ('total_score', 'tie_break_no', 'is_public_eligible')
 
 
 class VersionScopedSerializer(serializers.ModelSerializer):
@@ -44,6 +47,8 @@ class DataVersionSerializer(serializers.ModelSerializer):
     is_derived = serializers.BooleanField(read_only=True)
     source_version_no = serializers.SerializerMethodField()
     lineage_root_no = serializers.SerializerMethodField()
+    data_frozen_by_name = serializers.SerializerMethodField()
+    pending_unfreeze = serializers.SerializerMethodField()
 
     class Meta:
         model = DataVersion
@@ -54,6 +59,12 @@ class DataVersionSerializer(serializers.ModelSerializer):
             'seed',
             'status',
             'remark',
+            'data_frozen',
+            'data_frozen_at',
+            'data_frozen_by',
+            'data_frozen_by_name',
+            'freeze_note',
+            'pending_unfreeze',
             'source_version_id',
             'source_version_no',
             'lineage_root_id',
@@ -72,6 +83,28 @@ class DataVersionSerializer(serializers.ModelSerializer):
 
     def get_lineage_root_no(self, obj):
         return obj.lineage_root.version_no if obj.lineage_root_id else None
+
+    def get_data_frozen_by_name(self, obj):
+        return obj.data_frozen_by.username if obj.data_frozen_by_id else None
+
+    def get_pending_unfreeze(self, obj):
+        item = obj.unfreeze_requests.filter(status='pending').order_by('-requested_at').first()
+        if item is None:
+            return None
+        return {
+            'id': item.id,
+            'reason': item.reason,
+            'requested_by': item.requested_by.username if item.requested_by_id else None,
+            'requested_at': item.requested_at.isoformat() if item.requested_at else None,
+        }
+
+
+class DataVersionBriefSerializer(serializers.ModelSerializer):
+    """规则管理员版本列表：只给选择版本所需的最小字段，不暴露任何计数。"""
+
+    class Meta:
+        model = DataVersion
+        fields = ['id', 'version_no', 'year', 'status']
 
 
 class HighSchoolSerializer(VersionScopedSerializer):
@@ -126,7 +159,63 @@ class StudentSerializer(VersionScopedSerializer):
     def validate(self, attrs):
         student_no = attrs.get('student_no', getattr(self.instance, 'student_no', None))
         self.version_unique(Student, 'student_no', student_no, '该数据版本内考生号已存在')
+        if self.instance is not None:
+            changed = [
+                field
+                for field in STUDENT_AUDITED_FIELDS
+                if field in attrs and attrs[field] != getattr(self.instance, field)
+            ]
+            reason = str(self.initial_data.get('change_reason') or '').strip()
+            if changed and not reason:
+                raise serializers.ValidationError(
+                    {'change_reason': ['修改总分、同分序号或公办资格时必须填写修改原因']}
+                )
         return attrs
+
+
+class StudentChangeLogSerializer(serializers.ModelSerializer):
+    action_label = serializers.SerializerMethodField()
+    source_label = serializers.SerializerMethodField()
+    field_label = serializers.SerializerMethodField()
+    changed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StudentChangeLog
+        fields = [
+            'id',
+            'data_version_id',
+            'student_id',
+            'student_no',
+            'student_name',
+            'action',
+            'action_label',
+            'source',
+            'source_label',
+            'field_name',
+            'field_label',
+            'old_value',
+            'new_value',
+            'reason',
+            'changed_by',
+            'changed_by_name',
+            'changed_at',
+        ]
+
+    def get_action_label(self, obj):
+        return dict(StudentChangeLog.ACTION_CHOICES).get(obj.action, obj.action)
+
+    def get_source_label(self, obj):
+        return dict(StudentChangeLog.SOURCE_CHOICES).get(obj.source, obj.source)
+
+    def get_field_label(self, obj):
+        return {
+            'total_score': '总分',
+            'tie_break_no': '同分序号',
+            'is_public_eligible': '公办报考资格',
+        }.get(obj.field_name, obj.field_name)
+
+    def get_changed_by_name(self, obj):
+        return obj.changed_by.username if obj.changed_by_id else None
 
 
 class PlanSerializer(VersionScopedSerializer):

@@ -35,7 +35,7 @@ PLAN_ORDERING = {
 
 
 def get_finished_run(run_id):
-    """读取运行并校验终态；未结束返回 409 RUN_NOT_FINISHED。"""
+    """读取运行并校验终态、对账状态；未结束返回 RUN_NOT_FINISHED，对账未通过返回 RECONCILIATION_NOT_PASSED。"""
     run = Run.objects.select_related('data_version').filter(pk=run_id).first()
     if run is None:
         raise ApiError(code='NOT_FOUND', message='运行不存在', status_code=404)
@@ -45,6 +45,30 @@ def get_finished_run(run_id):
             message='运行尚未结束，结果不可查询',
             status_code=409,
             detail={'status': run.status},
+        )
+    if run.status != Run.STATUS_SUCCEEDED:
+        raise ApiError(
+            code='RECONCILIATION_NOT_PASSED',
+            message='运行未成功完成，结果不可展示',
+            status_code=409,
+            detail={'run_id': run.id, 'status': run.status},
+        )
+    # 后端强制对账门禁：即使绕过前端，对账未通过也不能读取结果/统计/导出/对比。
+    from runs.reconciliation import build_reconciliation
+
+    report = build_reconciliation(run)
+    if not report['passed']:
+        failed = [check for check in report['checks'] if not check['passed']]
+        raise ApiError(
+            code='RECONCILIATION_NOT_PASSED',
+            message='对账未通过，结果已被阻断；请先到运行详情查看对账失败原因',
+            status_code=409,
+            detail={
+                'run_id': run.id,
+                'status': run.status,
+                'failed_checks': failed,
+                'checked_at': report['checked_at'],
+            },
         )
     return run
 

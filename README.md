@@ -15,8 +15,9 @@ Django 5.2 + DRF 后端、Vue 3 + Vite 前端、MySQL 8。功能覆盖：数据�
 | 启动说明 | `项目启动说明.txt` | 安装、环境变量、启动、账号、接口速览、常见问题 |
 | 演示数据 | `manage.py seed_demo_data` | 固定 seed，幂等重建 `v-demo-seed` |
 | 滑档案例数据 | `manage.py seed_case_data` | 生成同源版本对 `vcase-before` / `vcase-after`（2 初中 / 4 高中 / 12 考生 / 6 计划 / 14 志愿） |
-| 案例操作说明 | `滑档案例演示说明.txt` | 用案例数据现场演示任务书要求的滑档与边界场景 |
-| 测试 | `backend/**/tests*.py` | 283 项，全部通过 |
+| 案例操作说明 | `滑档案例答辩卡片.txt` | 用案例数据现场演示任务书要求的滑档与边界场景 |
+| 权限说明 | `五角色权限与审批流程说明.md` | 五账号权限矩阵、冻结/解冻、规则审批、成绩审计、运行清理、viewer 脱敏与 admin 后台只读约束 |
+| 测试 | `backend/**/tests*.py` | 316 项，全部通过（含五角色权限、冻结/解冻、规则审批、成绩审计、运行清理、脱敏、对账门禁测试） |
 
 ## 2. 快速启动
 
@@ -32,6 +33,7 @@ $env:DJANGO_SECRET_KEY = "<随机长字符串；开发可省略，默认值为�
 ```powershell
 cd backend
 .venv\Scripts\python.exe manage.py migrate
+.venv\Scripts\python.exe manage.py setup_roles             # 初始化五角色账号与分组（可重复执行）
 .venv\Scripts\python.exe manage.py seed_demo_data   # 可选：重建通用演示数据
 .venv\Scripts\python.exe manage.py seed_case_data    # 可选：生成滑档案例数据（已存在会报错，加 --reset 重建）
 .venv\Scripts\python.exe manage.py runserver
@@ -51,11 +53,13 @@ npm run dev
 
 | 用户名 | 角色 | 说明 |
 |---|---|---|
-| `admin` | operator（同时为超级用户） | Django Admin 与写操作 |
-| `operator` | operator | 业务写 + 运行 |
-| `viewer` | viewer | 只读（写操作 403） |
+| `admin` | 超级管理员（同时为超级用户） | Django Admin + 全部功能 + 审批规则/解冻 + 锁定/删除版本 |
+| `data_admin` | 数据管理员 | 基础数据增删改、CSV 导入、数据生成、创建/复制草稿版本、冻结版本、申请解冻；不能看规则/运行/结果 |
+| `rule_manager` | 梯度/规则管理员 | 只能看版本列表（精简字段）与规则参数，提交规则修改待审批；不能看基础数据/导入/运行/结果 |
+| `run_manager` | 投档管理员 | 创建运行、预检、执行、取消；可查看基础数据、规则、版本、结果与对比；不能改基础数据/规则/导入 |
+| `viewer` | 只读管理员 | 查看全部数据、规则、运行、结果、统计、对比并导出 CSV；所有写操作 403 |
 
-密码不写入仓库与文档，向创建者索取；修改用 `manage.py changepassword <用户名>`。
+账号由 `manage.py setup_roles` 创建/同步；旧的 `operator` 账号会自动改名为 `run_manager` 并保留密码。演示环境可用 `manage.py setup_roles --reset-passwords --password <新密码>` 统一重置五个账号密码。密码不写入仓库与文档；单独修改用 `manage.py changepassword <用户名>`。
 
 ## 4. 演示数据与演示路径
 
@@ -66,6 +70,25 @@ npm run dev
 - 可重复执行：同一版本号会复用并重建数据，结果一致；锁定版本拒绝重建
 
 演示路径：数据版本 → 数据生成 → 规则参数 → 运行预检 → 分批执行 → 结果（考生 / 计划 / 初中名额 / 统计）→ CSV 导出 → 两次运行对比。
+
+### 4.1 五角色权限与审批流程（阶段九）
+
+| 环节 | 谁来做 | 规则 |
+|---|---|---|
+| 建版本 / 导入 / 生成 / 改基础数据 | `data_admin`（`admin` 也可） | 版本被锁定或数据被冻结后一律 409（`DATA_VERSION_LOCKED` / `DATA_FROZEN`） |
+| 冻结数据（交接） | `data_admin` | 冻结后基础数据/导入/生成不可改；规则参数仍可继续设置（但须审批）；运行开始会自动锁定并冻结版本 |
+| 解冻 | `data_admin` 申请 → `admin` 审批 | 必须填写原因；待审批/已批准/已驳回全程留痕；批准前数据保持冻结 |
+| 维护规则参数 | `rule_manager` 提交 → `admin` 审批；`admin` 可直接保存 | 审批前仍沿用已生效规则；存在待审批规则时禁止创建运行（`RULE_PENDING_APPROVAL`）；规则修改全部写入审批日志 |
+| 创建运行 / 预检 / 执行 / 取消 | `run_manager`（`admin` 也可） | 要求版本已冻结、规则已审批生效且无待审批；`DATA_NOT_FROZEN` / `RULE_NOT_APPROVED` / `RULE_PENDING_APPROVAL` 会明确报错 |
+| 查看结果 / 统计 / 对比 / 导出 | `viewer`、`run_manager`、`admin` | `data_admin`、`rule_manager` 无权访问运行与结果接口（403） |
+| 修改考生总分 / 同分序号 / 公办资格、删除考生 | `data_admin`（`admin` 也可） | 必须填写修改原因；页面修改与 CSV 导入均写入“考生修改记录”，记录不可删改 |
+| 锁定 / 删除版本 | 仅 `admin` | 只有草稿版本可删除且必须先未冻结；锁定后不可解冻、不可删除；数据管理员只能复制已锁定版本为新草稿 |
+| 删除历史运行 | 仅 `admin` | 只允许删除已结束（`succeeded` / `failed` / `cancelled`）的运行；删除会清理该运行的批次/余额/结转/事件/结果并写入 `RunDeletionLog`；运行中/草稿返回 `409 RUN_NOT_DELETABLE` |
+| viewer 查看与导出 | `viewer` | 后端统一脱敏考生姓名（保留首字 + `**`）与考生编号（前 4 后 2，中间 `****`）；事件日志 message 同步脱敏；`admin` / `data_admin` / `run_manager` 看到完整值 |
+| 结果读取硬门禁 | 服务端 | 运行非 `succeeded` 或对账未通过时，结果/统计/导出/对比接口统一返回 `409 RECONCILIATION_NOT_PASSED`，不再只靠前端阻断 |
+| Django Admin | 仅 `admin`（staff/superuser） | 业务表（版本、解冻申请、规则、运行、导入、审计记录）全部只读；仅账号与角色组可编辑；业务写操作必须走带权限与冻结校验的业务 API |
+
+页面侧（阶段十）：无权限的入口不再渲染，而不是“显示后置灰”——`viewer`/`run_manager` 看不到预检/执行/取消按钮，`viewer` 看不到基础数据新增/编辑/删除、数据导入上传、数据生成表单；但保留其查看、筛选、导出能力。
 
 ### 4.2 滑档案例数据（任务书四·2·必做(5)）
 
@@ -80,8 +103,8 @@ npm run dev
 - 派生版本只允许改**志愿**与**规则参数**；高中、初中、考生、招生计划、自主招生资格一律只读（`409 DERIVED_VERSION_READ_ONLY`）。
 - 对比页只列出与基准运行**同源**（血缘根相同）的运行；非同源返回 `409 RUN_NOT_COMPARABLE`。
 - 对比对象不需要记主键：考生按编号/姓名（如 `A001 · 甲（690 分）`）、计划按“高中+批次+类别”下拉选择，接口仍以主键传参。
-- 当前演示库只保留这两个版本（`v-demo-seed` 与两个临时版本已清理）；需要通用演示数据时重新执行 `seed_demo_data` 生成 `v-demo-seed`，不影响案例版本。
-- 逐步演示路径与每个特例的讲解口径见 `滑档案例演示说明.txt`。
+- 滑档案例数据为可选演示数据：执行 `seed_case_data` 会在现有演示版本之外生成 `vcase-before` / `vcase-after`，不影响已有版本；`--reset` 只重建案例版本。
+- 逐步演示路径与每个特例的讲解口径见 `滑档案例答辩卡片.txt`。
 
 ## 5. 验收摘要
 
@@ -117,6 +140,28 @@ npm run dev
 | V198 列表可读性 | 志愿与自主招生资格列表返回只读 `student_no` / `student_name` / `high_school_name`，页面用“考生编号 + 姓名 + 高中”替换外键 ID 列；283 项测试、`check` 0 issues、`npm run build` 通过；契约升 v1.5 |
 | V199 版本过滤修复 | 基础数据列表补 `data_version_id` 并随版本切换重载，六类写入统一带所选版本；修复“顶栏选 `vcase-before`、表格显示 `vcase-after`”的串数据（`project.md` D21）；`npm run build` 通过；契约升 v1.6 |
 
+### 5.3 阶段九（五角色权限与审批流程）
+
+| 项目 | 结果 |
+|---|---|
+| 权限体系 | 五角色组（admin / data_admin / rule_manager / run_manager / viewer）；`IsOperator` 仅保留为投档写权限的兼容别名 |
+| 数据冻结 | 冻结 → 数据管理员申请解冻 → 超级管理员审批的闭环；冻结期间基础数据/导入/生成返回 409 `DATA_FROZEN`，运行开始自动锁定并冻结版本 |
+| 规则审批 | 规则管理员保存只写待审批值，审批前沿用已生效规则；存在待审批规则时创建运行返回 409 `RULE_PENDING_APPROVAL`；所有提交/审批/驳回/直接保存写入规则日志 |
+| 成绩审计 | 修改总分/同分序号/公办资格与删除考生必须填写原因；页面修改与 CSV 导入均写入“考生修改记录”，记录不可删改 |
+| 版本治理 | 锁定/删除仅超级管理员；数据管理员可新建/复制草稿、冻结、申请解冻；规则管理员只拿到精简版本列表 |
+| 全量回归 | 302 项测试全部通过；`manage.py check` 0 issues；`npm run build` 成功；五账号真实 HTTP 冒烟通过 |
+
+### 5.4 阶段十（界面最小权限 + 运行清理 + viewer 脱敏 + admin 约束）
+
+| 项目 | 结果 |
+|---|---|
+| 界面最小权限 | 预检/执行/取消、基础数据新增/编辑/删除、数据导入上传、数据生成表单、规则编辑表单在无权限角色下不渲染；运行列表「新建运行」仅 `run_manager`/`admin`，删除入口仅 `admin`；仅保留角色权限内的查看/筛选/导出/记录入口 |
+| 运行清理（遗漏 7） | 新增 `runs.RunDeletionLog`（迁移 `runs/0002`）与 `DELETE /api/runs/{id}/`（仅 `admin`，仅终态）、`GET /api/runs/deletion-logs/`（仅 `admin`）；RunsView 增加终态运行删除入口与“运行删除记录”表 |
+| viewer 脱敏（遗漏 8） | 新增 `core/masking.py`；考生/资格/志愿/修改历史/运行事件/结果列表详情/计划/对比/学生 CSV 导出对 viewer 统一脱敏；实测 viewer 导出 `2026****01,考**`，admin 仍为 `20260001,考生001` |
+| admin 约束（遗漏 9） | 结果接口强制对账门禁；Django Admin 业务模型只读（`catalog` / `simulation` / `runs` / `imports`），账号与角色组保持可管理；对账门禁与删除操作均留痕 |
+| 文档同步 | `五角色权限与审批流程说明.md` 增补 3.6–3.8、接口速查与验证记录 |
+| 全量回归 | 316 项测试全部通过；`manage.py check` 0 issues；`npm run build` 成功；五账号真实 HTTP 冒烟（含脱敏、权限矩阵、删除记录、对账门禁）通过 |
+
 ## 6. 已知约束
 
 - 投档执行为进程内线程，**必须单进程 `runserver`**；多 worker 部署会与轮询/取消失配。
@@ -126,6 +171,8 @@ npm run dev
 - 幂等记录存 LocMem，进程重启后失效。
 - 认证请求头为 `Token <key>`（不是 `Bearer`）；分页 `page_size` 默认 20、上限 200，响应仅 `{count, results}`。
 - 完整偏差登记见 `接口契约草案.md` §7.7 与 `project.md` §6。
+- viewer 脱敏是展示层与导出层脱敏，后端仍支持按完整考生号/姓名筛选（用于精确查询）；因此 viewer 不应被当作“看不到任何 PII”的强匿名角色，强匿名需求应改用独立只读库/视图。
+- Django Admin 仅用于查看业务表与维护账号/角色组；不要用 Admin 绕过冻结、锁版、审批等业务约束（业务模型已在 Admin 中只读化）。
 
 ## 7. 测试与检查
 

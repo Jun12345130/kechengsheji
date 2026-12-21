@@ -1,7 +1,7 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { runApi } from '@/api'
 import { useAppStore } from '@/stores/app'
@@ -24,10 +24,68 @@ const createVisible = ref(false)
 const createSubmitting = ref(false)
 const createForm = reactive({ mode: 'all' })
 
-const canWrite = computed(() => session.isOperator)
+const canWrite = computed(() => session.can('can_manage_runs'))
+const canDelete = computed(() => session.isAdmin)
 const hasVersion = computed(() => Boolean(app.currentDataVersionId))
-const locked = computed(() => app.currentDataVersion?.status === 'locked')
-const canCreate = computed(() => canWrite.value && hasVersion.value)
+const frozen = computed(() => Boolean(app.currentDataVersion?.data_frozen))
+const canCreate = computed(() => canWrite.value && hasVersion.value && frozen.value)
+
+const deletingId = ref(null)
+const logs = ref([])
+const logsLoading = ref(false)
+const logsError = ref(null)
+
+function isTerminal(row) {
+  return ['succeeded', 'failed', 'cancelled'].includes(row.status)
+}
+
+async function loadLogs() {
+  if (!canDelete.value) return
+  logsLoading.value = true
+  logsError.value = null
+  try {
+    const data = await runApi.deletionLogs()
+    logs.value = data?.results || []
+  } catch (err) {
+    logsError.value = err
+  } finally {
+    logsLoading.value = false
+  }
+}
+
+async function handleDelete(row) {
+  if (!canDelete.value || deletingId.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `确认删除历史运行「${row.run_no}」？删除会同时清理该运行的批次、余额、结转、事件、录取结果与志愿结果，且不可恢复。请填写删除原因（会记入删除记录）。`,
+      '删除运行',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        inputPlaceholder: '请输入删除原因',
+        inputValidator: (value) => (String(value || '').trim() ? true : '请填写删除原因'),
+      },
+    )
+    reason = String(result.value || '').trim()
+  } catch {
+    return
+  }
+  deletingId.value = row.id
+  try {
+    const data = await runApi.remove(row.id, { reason })
+    ElMessage.success(`运行 ${data?.run_no || row.run_no} 已删除，删除记录已保存`)
+    list.load()
+    loadLogs()
+  } catch (err) {
+    showError(err, '删除运行失败')
+  } finally {
+    deletingId.value = null
+  }
+}
+
+onMounted(loadLogs)
 
 function modeLabel(mode) {
   if (mode === 'all') return '一次跑完（all）'
@@ -42,6 +100,10 @@ function openCreate() {
   }
   if (!app.currentDataVersionId) {
     ElMessage.warning('请先在顶部选择数据版本')
+    return
+  }
+  if (!frozen.value) {
+    ElMessage.warning('当前数据版本尚未冻结，请数据管理员先冻结数据')
     return
   }
   createForm.mode = 'all'
@@ -69,6 +131,12 @@ async function submitCreate() {
       ElMessage.error('该数据版本已有运行中的任务（RUN_IN_PROGRESS），请先完成或取消')
     } else if (err?.code === 'DATA_VERSION_NOT_READY') {
       ElMessage.error('数据版本不存在或数据不完整（DATA_VERSION_NOT_READY）')
+    } else if (err?.code === 'DATA_NOT_FROZEN') {
+      ElMessage.error('数据尚未冻结：请先由数据管理员冻结数据版本')
+    } else if (err?.code === 'RULE_NOT_APPROVED') {
+      ElMessage.error('规则参数尚未审批通过：请先由规则管理员提交、超级管理员审批规则')
+    } else if (err?.code === 'RULE_PENDING_APPROVAL') {
+      ElMessage.error('规则参数有待审批修改：请等待超级管理员审批或驳回后再创建运行')
     } else {
       showError(err, '创建运行失败')
     }
@@ -108,21 +176,29 @@ function goDetail(row) {
       <el-button type="primary" @click="list.load({ resetPage: true })">查询</el-button>
       <el-button @click="list.resetFilters()">重置</el-button>
       <div class="spacer" />
-      <el-button type="success" :disabled="!canCreate" @click="openCreate">新建运行</el-button>
+      <el-button v-if="canWrite" type="success" :disabled="!canCreate" @click="openCreate">新建运行</el-button>
     </div>
 
     <el-alert
       v-if="!canWrite"
-      title="当前为只读账号（viewer），可以查看运行记录，但不能创建或执行运行。"
+      title="当前角色只读：可以查看运行记录、详情、结果与对账；界面不提供创建、预检、执行或取消入口。"
       type="info"
       :closable="false"
       show-icon
       class="mb"
     />
     <el-alert
-      v-else-if="locked"
-      title="当前数据版本已锁定：锁定仅禁止修改基础数据，仍可基于该版本新建运行。"
+      v-else-if="hasVersion && !frozen"
+      title="当前数据版本尚未冻结：投档管理员不能创建运行。请先由数据管理员在“数据版本”页确认数据并冻结，且规则参数须已由超级管理员审批通过。"
       type="warning"
+      :closable="false"
+      show-icon
+      class="mb"
+    />
+    <el-alert
+      v-else-if="frozen"
+      title="当前数据版本已冻结：可基于它创建运行；运行开始会自动锁定并冻结版本。"
+      type="info"
       :closable="false"
       show-icon
       class="mb"
@@ -157,9 +233,19 @@ function goDetail(row) {
         <el-table-column label="创建时间" min-width="170">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" :width="canDelete ? 150 : 110" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click="goDetail(row)">进入详情</el-button>
+            <el-button
+              v-if="canDelete && isTerminal(row)"
+              size="small"
+              type="danger"
+              link
+              :loading="deletingId === row.id"
+              @click="handleDelete(row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -179,6 +265,36 @@ function goDetail(row) {
           @size-change="list.onSizeChange"
         />
       </div>
+    </div>
+
+    <div v-if="canDelete" class="card-block">
+      <div class="toolbar">
+        <strong>运行删除记录</strong>
+        <span class="muted small">仅超级管理员可见；只保留删除操作留痕（最近 200 条）</span>
+        <span class="spacer" />
+        <el-button size="small" :loading="logsLoading" @click="loadLogs">刷新</el-button>
+      </div>
+      <ErrorBlock v-if="logsError" :error="logsError" title="运行删除记录加载失败" @retry="loadLogs" />
+      <el-table v-loading="logsLoading" :data="logs" size="small" border empty-text="暂无运行删除记录">
+        <el-table-column label="删除时间" min-width="160">
+          <template #default="{ row }">{{ formatDateTime(row.deleted_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="run_no" label="运行编号" min-width="160" />
+        <el-table-column prop="data_version_no" label="数据版本" min-width="130" />
+        <el-table-column label="原状态" width="100">
+          <template #default="{ row }"><EnumTag group="run_status" :value="row.status" /></template>
+        </el-table-column>
+        <el-table-column prop="admitted_count" label="录取数" width="80" />
+        <el-table-column prop="operator_name" label="原操作人" width="110">
+          <template #default="{ row }">{{ row.operator_name || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="deleted_by" label="删除人" width="100">
+          <template #default="{ row }">{{ row.deleted_by || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="删除原因" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.reason || '—' }}</template>
+        </el-table-column>
+      </el-table>
     </div>
 
     <el-dialog v-model="createVisible" title="新建投档运行" width="480px">

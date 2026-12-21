@@ -27,3 +27,7 @@ frontend/.env.*
 # 前端依赖与构建产物
 frontend/dist/
 frontend/.vite/
+
+# 本地运行日志与测试输出（不入库）
+backend/*.log
+backend/test-output.txt

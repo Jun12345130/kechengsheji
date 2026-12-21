@@ -11,6 +11,7 @@ from catalog.models import (
     Qualification,
     Student,
 )
+from catalog.audit import log_student_create
 from core.exceptions import ApiError
 
 from .models import ImportJob
@@ -117,7 +118,7 @@ def run_import(version, entity, upload, dry_run, operator):
 
     with transaction.atomic():
         model = ENTITY_MODELS[entity]
-        model.objects.bulk_create([model(**row) for row in valid])
+        created_rows = model.objects.bulk_create([model(**row) for row in valid])
         job = ImportJob.objects.create(
             data_version=version,
             entity=entity,
@@ -134,4 +135,18 @@ def run_import(version, entity, upload, dry_run, operator):
             content_sha256=digest,
             operator=operator,
         )
+        if entity == 'students':
+            # 批量导入的考生也写入成绩变更审计（source=import）。
+            # MySQL 下 bulk_create 不一定回填主键，按考生号从库中回查。
+            student_nos = [row.get('student_no') for row in valid]
+            for student in Student.objects.filter(
+                data_version=version, student_no__in=student_nos
+            ):
+                log_student_create(
+                    version,
+                    student,
+                    'import',
+                    operator,
+                    reason=f'CSV 批量导入（ImportJob #{job.id}）',
+                )
     return job

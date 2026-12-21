@@ -7,7 +7,6 @@ import { useSessionStore } from '@/stores/session'
 import { useMetaStore } from '@/stores/meta'
 import { useAppStore } from '@/stores/app'
 import VersionBar from '@/components/VersionBar.vue'
-import EnumTag from '@/components/EnumTag.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,9 +18,6 @@ const activeMenu = computed(() => (route.path.startsWith('/runs/') ? '/runs' : r
 
 onMounted(() => {
   meta.loadEnums()
-  if (app.currentDataVersionId && !app.currentDataVersion) {
-    app.loadCurrentVersion().catch(() => {})
-  }
 })
 
 async function handleLogout() {
@@ -40,9 +36,9 @@ async function handleLogout() {
     <el-aside width="210px" class="aside">
       <div class="brand">广州中考录取模拟</div>
       <el-menu :default-active="activeMenu" router class="menu">
-        <el-menu-item index="/">总览</el-menu-item>
-        <el-menu-item index="/data-versions">数据版本</el-menu-item>
-        <el-sub-menu index="base-data">
+        <el-menu-item v-if="session.can('can_view_dashboard')" index="/">总览</el-menu-item>
+        <el-menu-item v-if="session.can('can_view_versions')" index="/data-versions">数据版本</el-menu-item>
+        <el-sub-menu v-if="session.can('can_view_basic_data')" index="base-data">
           <template #title>基础数据</template>
           <el-menu-item index="/base-data/high-schools">高中</el-menu-item>
           <el-menu-item index="/base-data/junior-schools">初中</el-menu-item>
@@ -51,10 +47,10 @@ async function handleLogout() {
           <el-menu-item index="/base-data/qualifications">自主招生资格</el-menu-item>
           <el-menu-item index="/base-data/choices">志愿</el-menu-item>
         </el-sub-menu>
-        <el-menu-item v-if="session.isOperator" index="/imports">数据导入</el-menu-item>
-        <el-menu-item v-if="session.isOperator" index="/generations">数据生成</el-menu-item>
-        <el-menu-item index="/rule-configs">规则参数</el-menu-item>
-        <el-menu-item index="/runs">投档运行</el-menu-item>
+        <el-menu-item v-if="session.can('can_view_imports')" index="/imports">数据导入</el-menu-item>
+        <el-menu-item v-if="session.can('can_view_imports')" index="/generations">数据生成</el-menu-item>
+        <el-menu-item v-if="session.can('can_view_rules')" index="/rule-configs">规则参数</el-menu-item>
+        <el-menu-item v-if="session.can('can_view_runs')" index="/runs">投档运行</el-menu-item>
       </el-menu>
     </el-aside>
 
@@ -65,15 +61,15 @@ async function handleLogout() {
         </div>
         <div class="header-right">
           <span class="username">{{ session.displayName }}</span>
-          <EnumTag v-if="session.role" group="role" :value="session.role" type="info" />
+          <el-tag v-if="session.role" size="small" type="info" effect="plain">{{ session.roleLabel || session.role }}</el-tag>
           <el-button size="small" text @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
 
       <el-main class="main">
         <el-alert
-          v-if="!session.isOperator"
-          title="当前为只读账号（viewer）：所有写操作按钮已禁用，后端也会拒绝写请求。"
+          v-if="session.isViewer"
+          title="当前为只读账号（viewer）：界面不提供写操作入口，后端也会拒绝写请求；考生姓名与编号已脱敏展示。"
           type="info"
           :closable="false"
           show-icon

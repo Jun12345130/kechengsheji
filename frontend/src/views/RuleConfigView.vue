@@ -5,8 +5,9 @@ import { ElMessage } from 'element-plus'
 import { ruleApi } from '@/api'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
+import EnumTag from '@/components/EnumTag.vue'
 import ErrorBlock from '@/components/ErrorBlock.vue'
-import { displayValue } from '@/utils/format'
+import { displayValue, formatDateTime } from '@/utils/format'
 import { showError } from '@/utils/feedback'
 
 const app = useAppStore()
@@ -31,14 +32,25 @@ const previewing = ref(false)
 const loadError = ref(null)
 const saveError = ref(null)
 const previewError = ref(null)
+const reviewSaving = ref(false)
+const reviewNote = ref('')
 const saved = ref(null)
 const preview = ref(null)
+const logs = ref([])
+const logsLoading = ref(false)
+const logsError = ref(null)
 
-const canWrite = computed(() => session.isOperator)
+const canWrite = computed(() => session.can('can_save_rules'))
+const canApprove = computed(() => session.can('can_approve_rules'))
+const isRuleManager = computed(() => session.role === 'rule_manager')
 const hasVersion = computed(() => Boolean(app.currentDataVersionId))
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
 const isManual = computed(() => form.g1_mode === 'manual')
 const displayConfig = computed(() => preview.value || saved.value)
+const approvalStatus = computed(() => saved.value?.approval_status || 'missing')
+const pending = computed(() => saved.value?.pending || null)
+const hasPending = computed(() => Boolean(pending.value) && approvalStatus.value === 'pending')
+const hasRejected = computed(() => Boolean(pending.value) && approvalStatus.value === 'rejected')
 
 function applyConfig(data) {
   if (!data) return
@@ -54,6 +66,7 @@ function applyConfig(data) {
 async function loadConfig() {
   if (!app.currentDataVersionId) {
     saved.value = null
+    logs.value = []
     return
   }
   loading.value = true
@@ -61,6 +74,8 @@ async function loadConfig() {
   try {
     const data = await ruleApi.current({ data_version_id: app.currentDataVersionId })
     applyConfig(data)
+    reviewNote.value = ''
+    loadLogs()
   } catch (err) {
     if (err?.isNotFound) {
       saved.value = null
@@ -70,6 +85,23 @@ async function loadConfig() {
     }
   } finally {
     loading.value = false
+  }
+}
+
+async function loadLogs() {
+  if (!app.currentDataVersionId) {
+    logs.value = []
+    return
+  }
+  logsLoading.value = true
+  logsError.value = null
+  try {
+    const data = await ruleApi.logs({ data_version_id: app.currentDataVersionId })
+    logs.value = data?.results || []
+  } catch (err) {
+    logsError.value = err
+  } finally {
+    logsLoading.value = false
   }
 }
 
@@ -124,11 +156,11 @@ async function doPreview() {
 
 async function save() {
   if (!canWrite.value) {
-    ElMessage.warning('当前为只读账号，无法保存规则参数')
+    ElMessage.warning('当前角色不能保存规则参数')
     return
   }
   if (locked.value) {
-    ElMessage.warning('当前数据版本已锁定，不能保存规则参数')
+    ElMessage.warning('当前数据版本已锁定，不能保存或提交规则参数')
     return
   }
   if (!hasVersion.value) {
@@ -143,7 +175,12 @@ async function save() {
     const data = await ruleApi.save(buildPayload())
     applyConfig(data)
     preview.value = null
-    ElMessage.success('规则参数已保存')
+    if (data?.submitted) {
+      ElMessage.success('规则修改已提交审批，等待超级管理员审批通过后生效')
+    } else {
+      ElMessage.success('规则参数已保存并立即生效')
+    }
+    loadLogs()
   } catch (err) {
     saveError.value = err
     if (err?.isConflict) {
@@ -156,6 +193,33 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+
+async function review(decision) {
+  if (!canApprove.value || !hasVersion.value || reviewSaving.value) return
+  reviewSaving.value = true
+  try {
+    const note = reviewNote.value.trim()
+    const data = await ruleApi.review({
+      data_version_id: app.currentDataVersionId,
+      decision,
+      note,
+    })
+    applyConfig(data)
+    reviewNote.value = ''
+    preview.value = null
+    ElMessage.success(decision === 'approve' ? '已审批通过，新规则生效' : '已驳回该规则修改，原生效规则不变')
+    loadLogs()
+  } catch (err) {
+    showError(err, '规则审批失败')
+  } finally {
+    reviewSaving.value = false
+  }
+}
+
+function snapshotText(snapshot) {
+  if (!snapshot) return '—'
+  return `L=${displayValue(snapshot.city_control_line)}，G₁=${displayValue(snapshot.first_tier_line)}，Δ=${displayValue(snapshot.tier_gap)}，梯度线=[${(snapshot.tier_lines || []).join('、') || '—'}]`
 }
 
 function handleModeChange() {
@@ -174,7 +238,7 @@ onMounted(loadConfig)
   <div class="page">
     <div class="page-title">
       <h2>规则参数</h2>
-      <span class="sub">梯度线全部由后端计算，前端只展示</span>
+      <span class="sub">梯度线全部由后端计算，前端只展示；规则修改需经超级管理员审批</span>
     </div>
 
     <el-alert
@@ -187,7 +251,23 @@ onMounted(loadConfig)
     />
     <el-alert
       v-if="!canWrite"
-      title="当前为只读账号（viewer），只能查看与预览，不能保存。"
+      title="当前角色只读：可以查看规则、梯度线与审批记录；界面不提供保存或提交入口。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="mb"
+    />
+    <el-alert
+      v-else-if="isRuleManager && !locked"
+      title="规则管理员保存后仅提交审批：待超级管理员审批通过后才生效，审批前仍沿用当前已生效规则；审批期间不能创建投档运行。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="mb"
+    />
+    <el-alert
+      v-else-if="canApprove && !locked"
+      title="超级管理员保存规则将立即生效并记为已审批；审批规则管理员的待审批修改请使用下方“待审批规则”区域。"
       type="info"
       :closable="false"
       show-icon
@@ -195,7 +275,7 @@ onMounted(loadConfig)
     />
     <el-alert
       v-if="locked"
-      title="当前数据版本已锁定，规则参数不可修改。请先复制为新版本。"
+      title="当前数据版本已锁定，规则参数不可修改、不可审批。请先复制为新版本（或由数据管理员创建新草稿版本）。"
       type="warning"
       :closable="false"
       show-icon
@@ -205,7 +285,14 @@ onMounted(loadConfig)
     <ErrorBlock v-if="loadError" :error="loadError" title="规则参数加载失败" :show-retry="false" />
     <ErrorBlock v-if="saveError" :error="saveError" title="规则参数保存失败" :show-retry="false" />
 
-    <div class="card-block" v-loading="loading">
+    <div v-if="canWrite" class="card-block" v-loading="loading">
+      <div class="toolbar">
+        <strong>当前生效规则</strong>
+        <EnumTag group="rule_approval_status" :value="approvalStatus" />
+        <span v-if="saved?.updated_by" class="muted small">
+          最近更新：{{ saved.updated_by }} · {{ formatDateTime(saved.updated_at) }}
+        </span>
+      </div>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="160px" class="rule-form">
         <el-form-item label="G₁ 生成方式" prop="g1_mode">
           <el-radio-group v-model="form.g1_mode" :disabled="!canWrite || locked" @change="handleModeChange">
@@ -248,15 +335,19 @@ onMounted(loadConfig)
         <el-form-item>
           <el-button :loading="previewing" :disabled="!hasVersion" @click="doPreview">预览梯度线</el-button>
           <el-button
+            v-if="canWrite"
             type="primary"
             :loading="saving"
-            :disabled="!canWrite || locked || !hasVersion"
+            :disabled="locked || !hasVersion"
             @click="save"
           >
-            保存规则参数
+            {{ isRuleManager ? '提交规则审批' : '保存规则参数（立即生效）' }}
           </el-button>
         </el-form-item>
       </el-form>
+      <div v-if="!canWrite" class="muted small">
+        当前角色为只读（或被审批约束）；写操作需数据准备/审批完成后由对应角色执行。
+      </div>
     </div>
 
     <ErrorBlock v-if="previewError" :error="previewError" title="梯度线预览失败" :show-retry="false" />
@@ -296,12 +387,97 @@ onMounted(loadConfig)
         说明：梯度线、G₁、截取名次均由后端计算；前端不按 Δ 自行推导，也不能修改。
       </div>
     </div>
+
+    <div v-if="hasPending || hasRejected" class="card-block">
+      <div class="toolbar">
+        <strong>{{ hasPending ? '待审批规则（尚未生效）' : '最近一次提交（已驳回）' }}</strong>
+        <EnumTag group="rule_approval_status" :value="approvalStatus" />
+      </div>
+      <el-alert
+        v-if="hasPending"
+        :title="`由 ${saved?.submitted_by || '规则管理员'} 于 ${formatDateTime(saved?.submitted_at)} 提交；审批通过前不生效，且期间不能创建运行。`"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="mb"
+      />
+      <el-alert
+        v-else
+        :title="`由 ${saved?.submitted_by || '规则管理员'} 提交，于 ${formatDateTime(saved?.reviewed_at)} 被 ${saved?.reviewed_by || '管理员'} 驳回${saved?.review_note ? '：' + saved.review_note : ''}。`"
+        type="error"
+        :closable="false"
+        show-icon
+        class="mb"
+      />
+      <el-descriptions :column="2" border class="mb">
+        <el-descriptions-item label="待审批 L">{{ displayValue(pending?.city_control_line) }}</el-descriptions-item>
+        <el-descriptions-item label="待审批 G₁ 模式">
+          {{ pending?.g1_mode === 'manual' ? '手动指定（manual）' : '前 10%（top10_percent）' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="待审批 G₁">{{ displayValue(pending?.first_tier_line) }}</el-descriptions-item>
+        <el-descriptions-item label="待审批 Δ">{{ displayValue(pending?.tier_gap) }}</el-descriptions-item>
+        <el-descriptions-item label="待审批 N / k">
+          {{ displayValue(pending?.student_count) }} / {{ displayValue(pending?.g1_rank) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="待审批梯度线">
+          <span>{{ (pending?.tier_lines || []).join('、') || '—' }}</span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <template v-if="hasPending && canApprove">
+        <el-form label-width="90px" class="review-form">
+          <el-form-item label="审批意见">
+            <el-input v-model="reviewNote" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="可选，例如：同意按新梯度执行" :disabled="reviewSaving" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="success" :loading="reviewSaving" @click="review('approve')">审批通过</el-button>
+            <el-button type="danger" :loading="reviewSaving" @click="review('reject')">审批驳回</el-button>
+          </el-form-item>
+        </el-form>
+      </template>
+      <div v-else-if="hasPending" class="muted small">当前角色不能审批，请等待超级管理员处理。</div>
+    </div>
+
+    <div class="card-block">
+      <div class="toolbar">
+        <strong>规则审批与修改记录</strong>
+        <span class="muted small">保留管理员直接保存、规则管理员提交、审批通过/驳回等操作</span>
+        <span class="spacer" />
+        <el-button size="small" :loading="logsLoading" @click="loadLogs">刷新</el-button>
+      </div>
+      <ErrorBlock v-if="logsError" :error="logsError" title="规则记录加载失败" @retry="loadLogs" />
+      <el-table v-loading="logsLoading" :data="logs" size="small" empty-text="暂无规则修改记录">
+        <el-table-column label="时间" min-width="160">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="动作" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.action === 'approve' || row.action === 'save' ? 'success' : row.action === 'reject' ? 'danger' : 'warning'">
+              {{ row.action_label || row.action }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="operator" label="操作人" width="110">
+          <template #default="{ row }">{{ row.operator || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="reviewer" label="审批人" width="110">
+          <template #default="{ row }">{{ row.reviewer || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="note" label="说明" min-width="150" show-overflow-tooltip />
+        <el-table-column label="参数快照（变更后）" min-width="280" show-overflow-tooltip>
+          <template #default="{ row }">{{ snapshotText(row.after) }}</template>
+        </el-table-column>
+      </el-table>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .rule-form {
   max-width: 820px;
+}
+
+.review-form {
+  max-width: 700px;
 }
 
 .mb {

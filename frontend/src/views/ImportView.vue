@@ -30,10 +30,11 @@ const result = ref(null)
 const error = ref(null)
 const lastDryRun = ref(true)
 
-const canWrite = computed(() => session.isOperator)
+const canWrite = computed(() => session.can('can_write_imports'))
 const hasVersion = computed(() => Boolean(app.currentDataVersionId))
 const locked = computed(() => app.currentDataVersion?.status === 'locked')
-const canSubmit = computed(() => canWrite.value && hasVersion.value && !locked.value && Boolean(file.value) && !uploading.value)
+const frozen = computed(() => Boolean(app.currentDataVersion?.data_frozen))
+const canSubmit = computed(() => canWrite.value && hasVersion.value && !locked.value && !frozen.value && Boolean(file.value) && !uploading.value)
 const canConfirm = computed(() => canSubmit.value && result.value?.dry_run === true && Number(result.value?.valid) > 0)
 
 function handleChange(uploadFile, uploadFiles) {
@@ -82,6 +83,10 @@ async function doUpload(dryRun) {
     ElMessage.warning('请先在顶部选择数据版本')
     return
   }
+  if (locked.value || frozen.value) {
+    ElMessage.warning(locked.value ? '当前数据版本已锁定，不能导入' : '当前数据版本已冻结，请先申请解冻并经管理员审批')
+    return
+  }
   if (!file.value) {
     ElMessage.warning('请选择要导入的文件')
     return
@@ -110,6 +115,8 @@ async function doUpload(dryRun) {
     error.value = err
     if (err?.code === 'IMPORT_NO_VALID_ROWS') {
       ElMessage.error(err.message || '全部行均不合法，未导入任何数据')
+    } else if (err?.code === 'DATA_FROZEN' || err?.code === 'DATA_VERSION_LOCKED') {
+      ElMessage.error(err.message || '当前数据版本不可导入')
     } else {
       showError(err, '导入失败')
     }
@@ -142,14 +149,14 @@ async function confirmImport() {
 
     <el-alert
       v-if="!canWrite"
-      title="当前为只读账号（viewer），无法执行导入操作。"
+      title="当前角色只读：可下载导入模板；界面不提供上传、校验或正式导入入口。"
       type="info"
       :closable="false"
       show-icon
       class="mb"
     />
     <el-alert
-      v-if="!hasVersion"
+      v-if="canWrite && !hasVersion"
       title="请先在顶部选择数据版本，导入需要绑定目标数据版本。"
       type="warning"
       :closable="false"
@@ -157,8 +164,16 @@ async function confirmImport() {
       class="mb"
     />
     <el-alert
-      v-else-if="locked"
+      v-else-if="canWrite && locked"
       title="当前数据版本已锁定，不能导入。请先复制为新版本。"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb"
+    />
+    <el-alert
+      v-else-if="canWrite && frozen"
+      title="当前数据版本已冻结，不能导入。请由数据管理员在数据版本页申请解冻并经超级管理员审批。"
       type="warning"
       :closable="false"
       show-icon
@@ -175,6 +190,7 @@ async function confirmImport() {
             下载模板
           </el-button>
         </el-form-item>
+        <template v-if="canWrite">
         <el-form-item label="目标数据版本">
           <span v-if="app.currentDataVersion">
             {{ app.currentDataVersion.version_no }}（ID {{ app.currentDataVersion.id }}）
@@ -216,12 +232,13 @@ async function confirmImport() {
             确认正式导入
           </el-button>
         </el-form-item>
+        </template>
       </el-form>
     </div>
 
-    <ErrorBlock v-if="error" :error="error" title="导入请求失败" @retry="doUpload(lastDryRun)" />
+    <ErrorBlock v-if="canWrite && error" :error="error" title="导入请求失败" @retry="doUpload(lastDryRun)" />
 
-    <template v-if="result">
+    <template v-if="canWrite && result">
       <div class="stat-grid">
         <div class="stat-card">
           <div class="label">状态</div>

@@ -20,7 +20,7 @@ RULES = {'city_control_line': 600, 'tier_lines': [720, 680, 640, 600]}
 class CrossVersionDiffBase(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         cls.operator = User.objects.create_user('cross-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)
 
@@ -52,6 +52,7 @@ class CrossVersionDiffBase(APITestCase):
         cls._outcome(cls.base_run, cls.b_s1_b3, 'admitted', '', 700)
         cls._balance(cls.base_run, cls.b['plan_a'], admitted=1, remaining=1)
         cls._balance(cls.base_run, cls.b['plan_b'], admitted=0, remaining=1)
+        cls._batch(cls.base_run, 3, 1)
 
         # 对比运行：C001 改投 高中B 但计划已满 → 未录取；C002 被 高中B 录取
         cls.o_s1_b3_1 = cls._choice(cls.o['s1'], 3, 1, cls.o['plan_b'])
@@ -61,6 +62,7 @@ class CrossVersionDiffBase(APITestCase):
         cls._admission(cls.other_run, cls.o['s2'], 3, cls.o['plan_b'], 1, 600, 1, 1)
         cls._balance(cls.other_run, cls.o['plan_a'], admitted=0, remaining=2)
         cls._balance(cls.other_run, cls.o['plan_b'], admitted=1, remaining=0)
+        cls._batch(cls.other_run, 3, 1)
 
     # ---- 夹具 ----
     @classmethod
@@ -130,6 +132,12 @@ class CrossVersionDiffBase(APITestCase):
     def _balance(cls, run, plan, admitted, remaining):
         PlanBalance.objects.filter(run=run, plan=plan).update(
             admitted_count=admitted, remaining_quota=remaining
+        )
+
+    @classmethod
+    def _batch(cls, run, batch, admitted):
+        RunBatch.objects.filter(run=run, batch=batch).update(
+            status='completed', admitted_count=admitted, remaining_quota=0
         )
 
     def setUp(self):

@@ -5,15 +5,21 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .permissions import resolve_role
+from .permissions import ROLE_LABELS, permissions_for_role, resolve_role
 from .serializers import LoginSerializer
 
 
 def serialize_user(user):
+    role = resolve_role(user)
+    permissions = permissions_for_role(role)
     return {
         'id': user.id,
         'username': user.username,
-        'role': resolve_role(user),
+        'role': role,
+        'role_label': ROLE_LABELS.get(role, ''),
+        'permissions': permissions,
+        'is_staff': bool(user.is_staff),
+        'is_superuser': bool(user.is_superuser),
     }
 
 

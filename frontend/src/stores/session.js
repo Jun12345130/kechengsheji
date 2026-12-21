@@ -12,8 +12,24 @@ export const useSessionStore = defineStore('session', () => {
 
   const isAuthenticated = computed(() => Boolean(token.value))
   const role = computed(() => user.value?.role || '')
-  const isOperator = computed(() => role.value === 'operator')
+  const roleLabel = computed(() => user.value?.role_label || '')
+  const permissions = computed(() => user.value?.permissions || {})
   const displayName = computed(() => user.value?.username || '')
+  const isAdmin = computed(() => role.value === 'admin')
+  const isViewer = computed(() => role.value === 'viewer')
+  const isDataAdmin = computed(() => role.value === 'data_admin')
+  const isRuleManager = computed(() => role.value === 'rule_manager')
+  const isRunManager = computed(() => role.value === 'run_manager')
+  // 兼容旧命名：新角色体系下“操作”拆成数据/规则/投档三类，不再有单一 operator。
+  const isOperator = computed(() => Boolean(permissions.value?.can_manage_runs))
+
+  function can(permission) {
+    return Boolean(permissions.value?.[permission])
+  }
+
+  function hasAnyRole(roles) {
+    return roles.includes(role.value)
+  }
 
   function applyToken(value) {
     token.value = value || ''
@@ -72,7 +88,16 @@ export const useSessionStore = defineStore('session', () => {
     token,
     user,
     role,
+    roleLabel,
+    permissions,
     isOperator,
+    isAdmin,
+    isViewer,
+    isDataAdmin,
+    isRuleManager,
+    isRunManager,
+    can,
+    hasAnyRole,
     displayName,
     isAuthenticated,
     loginLoading,

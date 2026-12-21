@@ -79,21 +79,28 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    CREATE DATABASE IF NOT EXISTS gz_admission
      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-4) 重建演示数据（可选；幂等，重复执行结果一致）
+4) 初始化五角色账号与分组（可重复执行）
+   .venv\Scripts\python.exe manage.py setup_roles
+   会创建/同步 admin、viewer、data_admin、rule_manager、run_manager 五个账号
+   与同名分组；旧 operator 账号会自动改名为 run_manager 并保留原密码。
+   答辩前需要统一重置五个演示账号密码时：
+   .venv\Scripts\python.exe manage.py setup_roles --reset-passwords --password <新密码>
+
+5) 重建演示数据（可选；幂等，重复执行结果一致）
    .venv\Scripts\python.exe manage.py seed_demo_data
    默认生成数据版本 v-demo-seed：4 初中 / 6 高中 / 120 考生 / 26 计划。
    加 --version-no 可指定版本号；锁定版本会拒绝重建。
 
-5) 生成滑档案例数据（可选；任务书四·2·必做(5) 演示用）
+6) 生成滑档案例数据（可选；任务书四·2·必做(5) 演示用）
    .venv\Scripts\python.exe manage.py seed_case_data
    生成一对同源版本：vcase-before（调整前）与 vcase-after（调整后，仅改 A002 志愿），
    规模 2 初中 / 4 高中 / 12 考生 / 6 计划 / 14 志愿。
    已存在时会报错退出；要清空重建加 --reset：
    .venv\Scripts\python.exe manage.py seed_case_data --reset
-   逐步操作路径与特例讲解见项目根目录「滑档案例演示说明.txt」。
-   注意：当前演示库只保留 vcase-before / vcase-after 两个版本
-   （v-demo-seed 与两个临时版本已清理）。需要通用演示数据时，
-   再执行第 4) 步 seed_demo_data 生成 v-demo-seed，两者互不影响。
+   逐步操作路径与特例讲解见项目根目录「滑档案例答辩卡片.txt」。
+   注意：滑档案例数据为可选演示数据，执行后会在现有演示版本之外
+   生成 vcase-before / vcase-after，不影响已有版本；
+   --reset 只重建案例版本，不清理通用演示版本。
 
 【前端】
 前置条件：电脑已安装 Node.js（建议 20 以上），终端能执行 node -v
@@ -196,16 +203,21 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
   注意：账号保存在 MySQL 的 gz_admission 库中。
         从 SQLite 切到 MySQL 后旧账号不会自动迁移，需要重新创建。
 
-  当前已创建的账号（共 3 个，均可从前端登录页登录）：
+  当前演示账号（共 5 个，均由 setup_roles 创建/同步，可从前端登录页登录）：
   ------------------------------------------------------------------
-  用户名      所属组        角色       用途
-  admin       operator      operator   超级管理员，日常开发联调用
-  operator    operator      operator   业务操作员（可写）
-  viewer      viewer        viewer     只读角色（用于验证 403）
+  用户名        所属组          角色              用途
+  admin         admin           超级管理员        Django Admin、全部功能、审批规则/解冻、锁定/删除版本
+  data_admin    data_admin      数据管理员        基础数据/导入/生成/版本冻结与复制、申请解冻
+  rule_manager  rule_manager    梯度/规则管理员    仅规则参数（提交审批）与精简版本列表
+  run_manager   run_manager     投档管理员        创建运行/预检/执行/取消，查看基础数据、规则与结果
+  viewer        viewer          只读管理员        查看全部数据/结果/统计/对比/导出，写操作 403
   ------------------------------------------------------------------
 
-  角色由 Django 组（auth_group）承载，组名即角色名，只认
-  operator / viewer 两种；同时在两个组的用户按 operator 处理。
+  角色由 Django 组（auth_group）承载，组名即角色名：admin / viewer /
+   data_admin / rule_manager / run_manager；一个用户属于多个组时按
+   admin > run_manager > rule_manager > data_admin > viewer 的优先级识别。
+  旧的 operator 角色仅作为兼容别名保留（等价投档管理员写权限），
+  账号会被 setup_roles 自动改名为 run_manager。
 
   密码：不在文档中记录，请向创建者索取。
         需要修改某个账号的密码时执行（把 <用户名> 换成实际账号）：
@@ -299,7 +311,8 @@ backend\.venv\Scripts\python.exe，不能直接用全局 python。
    project.md         红线、环境事实、已知偏差 D1–D20
    progress.md        当前做到哪、阶段证据、下一步
    接口契约草案.md     接口唯一权威规格（v1.6，文末 §7.7 为实现偏差附录）
-   滑档案例演示说明.txt  用案例数据演示“滑档 + 边界场景”的操作与讲解口径
+   滑档案例答辩卡片.txt  用案例数据演示“滑档 + 边界场景”的操作与讲解口径
+   五角色权限与审批流程说明.md  五账号权限矩阵与冻结/解冻、规则审批、成绩审计流程
 
 接口速览（均需登录；viewer 只读，写操作 403）：
    POST /api/auth/login/                       登录，返回 Token

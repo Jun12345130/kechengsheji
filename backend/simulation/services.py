@@ -381,7 +381,13 @@ def resolve_rule_values(city_control_line, g1_mode, first_tier_line, tier_gap, v
 
 
 def rule_config_payload(version, config=None):
-    """未保存时返回默认参数的实时计算结果；GET 不落库、不因数据为空而报错。"""
+    """返回规则参数（生效值 + 待审批值 + 审批审计信息）。
+
+    - 没有 RuleConfig 时返回默认参数的实时计算结果（不落库、不报错）；
+    - rule_manager 保存后：生效值仍为旧的已审批规则，pending_* 保存待审批值；
+    - admin 审批通过：pending_* 覆盖生效值，pending_* 清空；
+    - admin 直接保存：立即生效并记为已审批。
+    """
     if config is None:
         city_line = DEFAULT_CITY_CONTROL_LINE
         g1_mode = 'top10_percent'
@@ -417,5 +423,38 @@ def rule_config_payload(version, config=None):
         'g1_rank': rank,
         'student_count': total,
         'tier_gap': tier_gap,
+        'tier_lines': lines,
+        'approval_status': config.approval_status if config else 'missing',
+        'has_approved': bool(config.has_approved) if config else False,
+        'pending': _pending_rule_payload(config),
+        'submitted_by': config.submitted_by.username if config and config.submitted_by_id else None,
+        'submitted_at': config.submitted_at if config else None,
+        'reviewed_by': config.reviewed_by.username if config and config.reviewed_by_id else None,
+        'reviewed_at': config.reviewed_at if config else None,
+        'review_note': config.review_note if config else '',
+        'updated_by': config.updated_by.username if config and config.updated_by_id else None,
+        'updated_at': config.updated_at if config else None,
+    }
+
+
+def _pending_rule_payload(config):
+    """待审批（或已被驳回的最近一次提交）参数；没有则为 None。"""
+    if config is None or config.pending_city_control_line is None:
+        return None
+    lines = config.pending_tier_lines
+    if lines is None:
+        g1 = config.pending_first_tier_line
+        lines = (
+            build_tier_lines(g1, config.pending_tier_gap, config.pending_city_control_line)
+            if g1 is not None
+            else []
+        )
+    return {
+        'city_control_line': _num(config.pending_city_control_line),
+        'g1_mode': config.pending_g1_mode,
+        'first_tier_line': _num(config.pending_first_tier_line),
+        'g1_rank': config.pending_g1_rank,
+        'student_count': config.pending_student_count,
+        'tier_gap': config.pending_tier_gap,
         'tier_lines': lines,
     }

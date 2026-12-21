@@ -104,8 +104,28 @@ const FALLBACK_ENUMS = {
     { value: 'invalid', label: '无效' },
   ],
   role: [
-    { value: 'operator', label: '操作员' },
-    { value: 'viewer', label: '只读' },
+    { value: 'admin', label: '超级管理员' },
+    { value: 'viewer', label: '只读管理员' },
+    { value: 'data_admin', label: '数据管理员' },
+    { value: 'rule_manager', label: '梯度/规则管理员' },
+    { value: 'run_manager', label: '投档管理员' },
+  ],
+  rule_approval_status: [
+    { value: 'approved', label: '已审批生效' },
+    { value: 'pending', label: '待超级管理员审批' },
+    { value: 'rejected', label: '已驳回' },
+    { value: 'missing', label: '未设置' },
+  ],
+  rule_log_action: [
+    { value: 'save', label: '管理员直接保存' },
+    { value: 'submit', label: '规则管理员提交审批' },
+    { value: 'approve', label: '审批通过' },
+    { value: 'reject', label: '审批驳回' },
+  ],
+  unfreeze_status: [
+    { value: 'pending', label: '待审批' },
+    { value: 'approved', label: '已批准' },
+    { value: 'rejected', label: '已驳回' },
   ],
   plan_status: [
     { value: 'active', label: '启用' },
@@ -182,6 +202,20 @@ export const useMetaStore = defineStore('meta', () => {
       choice_status: { admitted: 'success', not_admitted: 'danger', not_reached: 'info', invalid: 'danger' },
       import_status: { validated: 'info', success: 'success', partial_success: 'warning', failed: 'danger' },
       precheck_severity: { error: 'danger', warning: 'warning' },
+      rule_approval_status: {
+        approved: 'success',
+        pending: 'warning',
+        rejected: 'danger',
+        missing: 'info',
+      },
+      unfreeze_status: { pending: 'warning', approved: 'success', rejected: 'danger' },
+      role: {
+        admin: 'danger',
+        data_admin: 'primary',
+        rule_manager: 'warning',
+        run_manager: 'success',
+        viewer: 'info',
+      },
     }
     return map[group]?.[value] || 'info'
   }

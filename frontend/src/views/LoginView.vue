@@ -49,7 +49,7 @@ async function submit() {
         <el-form-item label="用户名" prop="username">
           <el-input
             v-model="form.username"
-            placeholder="operator 或 viewer"
+            placeholder="admin / data_admin / rule_manager / run_manager / viewer"
             autocomplete="username"
             :disabled="submitting"
             @keyup.enter="submit"

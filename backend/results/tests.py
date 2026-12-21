@@ -20,7 +20,7 @@ RULES = {
 class ResultsTestBase(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        operator_group = Group.objects.create(name='operator')
+        operator_group = Group.objects.create(name='admin')
         viewer_group = Group.objects.create(name='viewer')
         cls.operator = User.objects.create_user('result-operator', password=TEST_PASSWORD)
         cls.operator.groups.add(operator_group)
@@ -100,6 +100,7 @@ class ResultsTestBase(APITestCase):
         cls._admission(cls.run2, cls.s2, 3, cls.p_b3a, 1, 610, 1, 1)
         cls._admission(cls.run2, cls.s4, 3, cls.p_b3a, 1, 560, 1, 2)
         cls._set_balance(cls.run2, cls.p_b3a, admitted=2, remaining=0)
+        cls._batch(cls.run2, 3, 'completed', 2, 0)
         cls._outcome(cls.run2, cls.c_s2_b3, 'admitted', '', 610)
         cls._outcome(cls.run2, cls.c_s4_b3, 'admitted', '', 560)
 
@@ -176,7 +177,8 @@ class ResultsTestBase(APITestCase):
         )
 
     def auth(self, user=None):
-        self.client.force_authenticate(user=user or self.viewer)
+        # 默认用超级管理员（完整数据）验证结果口径；viewer 的脱敏单独测试。
+        self.client.force_authenticate(user=user or self.operator)
 
     def url(self, suffix, run=None):
         return f'/api/runs/{(run or self.base_run).id}/{suffix}'
@@ -188,9 +190,38 @@ class ResultPermissionTest(ResultsTestBase):
         self.assertEqual(response.status_code, 401)
 
     def test_v146_viewer_can_read_results(self):
-        self.auth()
+        self.auth(self.viewer)
         response = self.client.get(self.url('results/students/'))
         self.assertEqual(response.status_code, 200, response.data)
+        row = response.data['results'][0]
+        self.assertEqual(row['student']['student_no'], 'RS****')
+        self.assertEqual(row['student']['name'], '考**')
+
+    def test_viewer_export_masks_student_identity(self):
+        self.auth(self.viewer)
+        response = self.client.get(self.url('export/?type=students'))
+        self.assertEqual(response.status_code, 200)
+        lines = response.content.decode('utf-8-sig').splitlines()
+        self.assertNotIn('RS002', response.content.decode('utf-8-sig'))
+        self.assertIn('RS****,考**,结果初中一,610.0,1,已录取,3,结果高中A,', lines[2])
+
+    def test_results_blocked_when_reconciliation_fails(self):
+        PlanBalance.objects.filter(run=self.base_run, plan=self.p_b3a).update(remaining_quota=99)
+        self.auth()
+        for suffix in ('results/students/', 'results/plans/', 'stats/', 'export/?type=students'):
+            response = self.client.get(self.url(suffix))
+            self.assertEqual(response.status_code, 409, suffix)
+            self.assertEqual(response.data['code'], 'RECONCILIATION_NOT_PASSED', suffix)
+        response = self.client.get(self.url(f'results/students/{self.s1.id}/'))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'RECONCILIATION_NOT_PASSED')
+
+    def test_diff_blocked_when_reconciliation_fails(self):
+        PlanBalance.objects.filter(run=self.base_run, plan=self.p_b3a).update(remaining_quota=99)
+        self.auth()
+        response = self.client.get(self.url(f'diff/{self.run2.id}/?student_id={self.s1.id}'))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'RECONCILIATION_NOT_PASSED')
 
     def test_v146_unfinished_run_returns_409(self):
         self.auth()
@@ -488,6 +519,15 @@ class DiffTest(ResultsTestBase):
         batch1 = [item for item in response.data['choice_diff'] if item['batch'] == 1][0]
         self.assertEqual(batch1['base_status'], 'admitted')
         self.assertEqual(batch1['other_status'], 'not_reached')
+
+    def test_viewer_diff_masks_identity(self):
+        self.auth(self.viewer)
+        response = self.client.get(
+            self.url(f'diff/{self.run2.id}/?student_id={self.s1.id}')
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['student_no'].endswith('****' if len(self.s1.student_no) <= 6 else self.s1.student_no[-2:]))
+        self.assertNotIn(self.s1.student_no, response.data['student_no'])
 
     def test_v165_plan_diff_metrics(self):
         self.auth()
